@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LifeRoute — Hospital Management & Ambulance Routing</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <!-- Top Navigation Header -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="pulse-dot"></div>
+      <div>
+        <h1>LifeRoute <span class="badge">DSA Showcase</span></h1>
+        <p class="subtitle">Islamabad Emergency Dispatch & Routing Engine</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button id="btn-demo" class="btn btn-secondary">Load Demo Scenario</button>
+      <button id="btn-toggle-dsa" class="btn btn-primary">Inspect DSA Internals</button>
+    </div>
+  </header>
+
+  <!-- Main 3-Column Workspace -->
+  <main class="dashboard-grid">
+    
+    <!-- LEFT PANEL: Patient Records (AVL Tree + Stack Undo) -->
+    <section class="panel" id="panel-patients">
+      <div class="panel-header">
+        <h2>Patient Records</h2>
+        <span class="ds-tag">AVL Tree + Stack</span>
+      </div>
+
+      <form id="patient-form" class="card-form">
+        <div class="form-row">
+          <input type="number" id="p-id" placeholder="Patient ID (e.g. 101)" required min="1" />
+          <input type="number" id="p-age" placeholder="Age" required min="0" max="130" />
+        </div>
+        <input type="text" id="p-name" placeholder="Full Name" required />
+        <input type="text" id="p-condition" placeholder="Condition / Visit Note" required />
+        <div class="btn-group">
+          <button type="submit" class="btn btn-primary">Add / Update</button>
+          <button type="button" id="btn-undo" class="btn btn-warning" title="Pop from Undo Stack">Undo</button>
+        </div>
+      </form>
+
+      <div class="search-bar">
+        <input type="number" id="p-search" placeholder="Search by Patient ID (O(log n))..." />
+        <button type="button" id="btn-search" class="btn btn-secondary">Find</button>
+      </div>
+
+      <div class="list-container">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Name</th>
+              <th>Condition</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="patient-table-body">
+            <!-- Populated by records.js / app.js -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- CENTER PANEL: Islamabad City Map (Graph + Dijkstra + Hash Table) -->
+    <section class="panel map-panel" id="panel-map">
+      <div class="panel-header">
+        <h2>Islamabad Routing Network</h2>
+        <span class="ds-tag">Graph + Dijkstra + Hash Table</span>
+      </div>
+
+      <!-- Manual Route Tester & Roadblock Controls -->
+      <div class="route-controls">
+        <select id="route-from" aria-label="Start Location"></select>
+        <span class="arrow">→</span>
+        <select id="route-to" aria-label="Destination Location"></select>
+        <button id="btn-find-route" class="btn btn-primary">Shortest Path</button>
+        <button id="btn-reset-roads" class="btn btn-secondary">Clear Roadblocks</button>
+      </div>
+
+      <!-- Route Output Banner -->
+      <div id="route-summary" class="route-banner">
+        Select two locations to calculate shortest path (40 km/h avg) or click any road to toggle a roadblock.
+      </div>
+
+      <!-- Interactive SVG Graph Canvas -->
+      <div class="svg-wrapper">
+        <svg id="city-map-svg" viewBox="0 0 800 480" preserveAspectRatio="xMidYMid meet">
+          <g id="map-edges"></g>
+          <g id="map-nodes"></g>
+          <g id="map-ambulances"></g>
+        </svg>
+      </div>
+
+      <div class="map-legend">
+        <span><i class="dot hospital"></i> Hospital</span>
+        <span><i class="dot sector"></i> Sector / Landmark</span>
+        <span><i class="line active"></i> Active Route</span>
+        <span><i class="line blocked"></i> Blocked Road (Click edge to toggle)</span>
+      </div>
+    </section>
+
+    <!-- RIGHT PANEL: Emergency Dispatch (Min-Heap + Bed Queue) -->
+    <section class="panel" id="panel-dispatch">
+      <div class="panel-header">
+        <h2>Emergency Dispatch</h2>
+        <span class="ds-tag">Min-Heap + Bed Queue</span>
+      </div>
+
+      <form id="emergency-form" class="card-form">
+        <input type="text" id="e-patient" placeholder="Patient / Caller Name" required />
+        <div class="form-row">
+          <select id="e-location" required></select>
+          <select id="e-severity" required>
+            <option value="1">Severity 1 (Critical)</option>
+            <option value="2">Severity 2 (High)</option>
+            <option value="3" selected>Severity 3 (Moderate)</option>
+            <option value="4">Severity 4 (Low)</option>
+          </select>
+        </div>
+        <div class="btn-group">
+          <button type="submit" class="btn btn-danger">Log Emergency</button>
+          <button type="button" id="btn-dispatch-next" class="btn btn-success">Dispatch Next</button>
+        </div>
+      </form>
+
+      <div class="sub-section">
+        <h3>Priority Queue (Min-Heap)</h3>
+        <div id="heap-list" class="pill-list"></div>
+      </div>
+
+      <div class="sub-section">
+        <h3>Ambulances & Hospital Beds</h3>
+        <div id="resource-status" class="resource-grid"></div>
+      </div>
+
+      <div class="sub-section">
+        <h3>Hospital Bed Waitlist (FIFO Queue)</h3>
+        <div id="bed-queue-list" class="pill-list"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- BOTTOM DRAWER: Live DSA Internal State Viewer -->
+  <section id="dsa-drawer" class="dsa-drawer hidden">
+    <div class="drawer-header">
+      <h3>Live Data Structures State (Under the Hood)</h3>
+      <button id="btn-close-drawer" class="btn btn-secondary">Close</button>
+    </div>
+    <div class="drawer-grid">
+      <div class="dsa-box">
+        <h4>AVL Tree (In-Order Traversal & Heights)</h4>
+        <pre id="debug-avl">Empty tree</pre>
+      </div>
+      <div class="dsa-box">
+        <h4>Emergency Min-Heap Array</h4>
+        <pre id="debug-heap">[]</pre>
+      </div>
+      <div class="dsa-box">
+        <h4>Location Hash Table (Chaining Buckets)</h4>
+        <pre id="debug-hash">Initializing...</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- Scripts (Modules 1, 3, 4, 5, 6) -->
+  <script src="data/map-data.js"></script>
+  <script src="js/records.js"></script>
+  <script src="js/routing.js"></script>
+  <script src="js/dispatch.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
