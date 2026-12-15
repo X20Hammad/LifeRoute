@@ -33,10 +33,58 @@ public:
     }
 };
 
+class HashNode {
+public:
+    string key;
+    int value;
+    HashNode* next;
+
+    HashNode(string key, int value) {
+        this->key = key;
+        this->value = value;
+        this->next = NULL;
+    }
+};
+
+// hash table with chaining, used to look up a place by name
+class PlaceTable {
+private:
+    static const int SIZE = 53;
+    HashNode* buckets[SIZE];
+
+    int hash(string key) {
+        int h = 0;
+        for (int i = 0; i < (int)key.length(); i++) {
+            h = (h * 31 + key[i]) % SIZE;
+        }
+        return h;
+    }
+
+public:
+    PlaceTable() {
+        for (int i = 0; i < SIZE; i++) this->buckets[i] = NULL;
+    }
+
+    void insert(string key, int value) {
+        int h = hash(key);
+        HashNode* n = new HashNode(key, value);
+        n->next = this->buckets[h];
+        this->buckets[h] = n;
+    }
+
+    int find(string key) {
+        for (HashNode* n = this->buckets[hash(key)]; n != NULL; n = n->next) {
+            if (n->key == key) return n->value;
+        }
+        return -1;
+    }
+};
+
 class CityMap {
 private:
     string names[MAX_PLACES];
     Road* roads[MAX_PLACES];
+    PlaceTable table;
     int total;
 
     void addRoad(int from, int to, int distance) {
@@ -69,6 +117,7 @@ public:
 
         for (int i = 0; i < count; i++) getline(in >> ws, this->names[i]);
         this->total = count;
+        for (int i = 0; i < count; i++) this->table.insert(this->names[i], i);
 
         int from, to, distance;
         while (in >> from >> to >> distance) {
@@ -82,10 +131,7 @@ public:
     }
 
     int findPlace(string name) {
-        for (int i = 0; i < this->total; i++) {
-            if (this->names[i] == name) return i;
-        }
-        return -1;
+        return this->table.find(name);
     }
 
     string placeName(int index) {
@@ -103,8 +149,73 @@ public:
         }
     }
 
-    Route findRoute(int from, int to);
-    void printRoute(Route r);
+    // Dijkstra's algorithm, blocked roads are skipped
+    // distance is -1 if there is no route
+    Route findRoute(int from, int to) {
+        Route result;
+        if (from < 0 || from >= this->total || to < 0 || to >= this->total) return result;
+
+        const int INF = 1000000;
+        int dist[MAX_PLACES];
+        int previous[MAX_PLACES];
+        bool done[MAX_PLACES];
+
+        for (int i = 0; i < this->total; i++) {
+            dist[i] = INF;
+            previous[i] = -1;
+            done[i] = false;
+        }
+        dist[from] = 0;
+
+        for (int step = 0; step < this->total; step++) {
+            int u = -1;
+            for (int i = 0; i < this->total; i++) {
+                if (!done[i] && dist[i] < INF && (u == -1 || dist[i] < dist[u])) u = i;
+            }
+            if (u == -1) break;
+            done[u] = true;
+            if (u == to) break;
+
+            for (Road* r = this->roads[u]; r != NULL; r = r->next) {
+                if (r->blocked) continue;
+                if (dist[u] + r->distance < dist[r->to]) {
+                    dist[r->to] = dist[u] + r->distance;
+                    previous[r->to] = u;
+                }
+            }
+        }
+
+        if (dist[to] == INF) return result;
+
+        // walk back from the destination, then reverse
+        int path[MAX_PLACES];
+        int length = 0;
+        for (int at = to; at != -1; at = previous[at]) {
+            path[length] = at;
+            length++;
+        }
+        for (int i = 0; i < length; i++) {
+            result.places[i] = path[length - 1 - i];
+        }
+        result.count = length;
+        result.distance = dist[to];
+        return result;
+    }
+
+    void printRoute(Route r) {
+        if (r.distance < 0) {
+            cout << "No route found" << endl;
+            return;
+        }
+        for (int i = 0; i < r.count; i++) {
+            cout << placeName(r.places[i]);
+            if (i < r.count - 1) cout << " -> ";
+        }
+        cout << endl;
+        // time is estimated at an average speed of 40 km/h
+        cout << "Distance: " << r.distance << " km, about " << (r.distance * 3 + 1) / 2 << " min" << endl;
+    }
+
     void blockRoad(int from, int to);
     void unblockRoad(int from, int to);
 };
