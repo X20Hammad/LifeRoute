@@ -5,9 +5,9 @@
 class Request {
 public:
     int patientId;
-    int severity;   // 1 is most critical
+    int severity;
     int place;
-    int order;      // arrival number, breaks ties
+    int order;
 
     Request() {
         this->patientId = 0;
@@ -24,7 +24,6 @@ private:
     Request items[MAX_REQUESTS];
     int count;
 
-    // true if a should be served before b
     bool before(Request a, Request b) {
         if (a.severity != b.severity) return a.severity < b.severity;
         return a.order < b.order;
@@ -141,7 +140,6 @@ public:
     }
 };
 
-// first in, first out line of patients waiting for a hospital bed
 class BedQueue {
 private:
     QueueNode* front;
@@ -237,7 +235,6 @@ public:
         return true;
     }
 
-    // severity must be 1 (most critical) to 5 (least critical)
     bool addRequest(Request r) {
         if (r.severity < 1 || r.severity > 5) {
             cout << "Severity must be between 1 and 5" << endl;
@@ -249,15 +246,24 @@ public:
         return true;
     }
 
-    // marks an ambulance as available again
-    void freeAmbulance(int id) {
+    bool freeAmbulance(int id) {
         for (int i = 0; i < this->ambulanceCount; i++) {
             if (this->ambulances[i].id == id) {
                 this->ambulances[i].available = true;
-                return;
+                return true;
             }
         }
         cout << "Ambulance not found" << endl;
+        return false;
+    }
+
+    int getHospitalCount() {
+        return this->hospitalCount;
+    }
+
+    string getHospitalName(int hospital) {
+        if (hospital < 0 || hospital >= this->hospitalCount) return "Unknown";
+        return this->hospitals[hospital].name;
     }
 
     bool hasFreeBed(int hospital) {
@@ -265,8 +271,6 @@ public:
         return this->hospitals[hospital].freeBeds > 0;
     }
 
-    // gives the patient a bed, or puts them in the waiting queue if the hospital is full
-    // returns true if a bed was given
     bool admit(int hospital, int patientId) {
         if (hospital < 0 || hospital >= this->hospitalCount) {
             cout << "Hospital not found" << endl;
@@ -281,7 +285,6 @@ public:
         return false;
     }
 
-    // a patient leaves, the first patient in the queue takes the bed
     void discharge(int hospital) {
         if (hospital < 0 || hospital >= this->hospitalCount) {
             cout << "Hospital not found" << endl;
@@ -294,6 +297,7 @@ public:
         }
         if (this->hospitals[hospital].freeBeds < this->hospitals[hospital].totalBeds) {
             this->hospitals[hospital].freeBeds++;
+            cout << "A bed was freed at " << this->hospitals[hospital].name << endl;
         }
         else cout << "All beds are already free" << endl;
     }
@@ -320,7 +324,6 @@ public:
         cout << "Patients waiting for a bed: " << this->bedQueue.size() << endl;
     }
 
-    // serves the most urgent request: nearest free ambulance, nearest hospital with a bed
     void dispatchNext(CityMap& map, PatientTree& patients) {
         if (this->requests.isEmpty()) {
             cout << "No pending requests" << endl;
@@ -342,7 +345,6 @@ public:
             return;
         }
 
-        // nearest available ambulance that can reach the patient
         int bestAmbulance = -1;
         Route toPatient;
         for (int i = 0; i < this->ambulanceCount; i++) {
@@ -359,7 +361,6 @@ public:
             return;
         }
 
-        // nearest reachable hospital, hospitals with a free bed come first
         int bestHospital = -1;
         bool bestHasBed = false;
         Route toHospital;
@@ -399,7 +400,6 @@ public:
 
         if (gotBed) cout << "Bed reserved at " << this->hospitals[bestHospital].name << endl;
 
-        // the ambulance stays busy until freeAmbulance is called
         this->ambulances[bestAmbulance].place = this->hospitals[bestHospital].place;
     }
 };

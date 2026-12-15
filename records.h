@@ -1,6 +1,7 @@
 #pragma once
 #include <iostream>
 #include <string>
+#include <fstream>
 using namespace std;
 
 class Patient {
@@ -37,12 +38,10 @@ public:
     }
 };
 
-// one saved action on the undo stack
-// type: 'I' = inserted, 'D' = deleted, 'U' = updated
 class Action {
 public:
     char type;
-    Patient data;   // inserted/deleted patient, or the old copy for an update
+    Patient data;
     Action* next;
 
     Action(char type, Patient data) {
@@ -59,6 +58,18 @@ private:
 public:
     UndoStack() {
         this->top = NULL;
+    }
+
+    ~UndoStack() {
+        clear();
+    }
+
+    void clear() {
+        while (this->top != NULL) {
+            Action* a = this->top;
+            this->top = a->next;
+            delete a;
+        }
     }
 
     bool isEmpty() {
@@ -115,7 +126,6 @@ private:
         return y;
     }
 
-    // fixes the height and rotates if the node is unbalanced
     Node* balanceNode(Node* n) {
         updateHeight(n);
         int balance = height(n->left) - height(n->right);
@@ -153,7 +163,6 @@ private:
                 delete n;
                 return child;
             }
-            // two children: take the smallest patient from the right side
             Node* successor = n->right;
             while (successor->left != NULL) successor = successor->left;
             n->data = successor->data;
@@ -161,6 +170,43 @@ private:
         }
 
         return balanceNode(n);
+    }
+
+    void destroy(Node* n) {
+        if (n == NULL) return;
+        destroy(n->left);
+        destroy(n->right);
+        delete n;
+    }
+
+    string clean(string text) {
+        for (int i = 0; i < (int)text.length(); i++) {
+            if (text[i] == '|') text[i] = '/';
+            if (text[i] == '\n' || text[i] == '\r') text[i] = ' ';
+        }
+        return text;
+    }
+
+    void saveNode(Node* n, ofstream& out) {
+        if (n == NULL) return;
+        out << n->data.id << "|" << clean(n->data.name) << "|" << n->data.age << "|" << clean(n->data.history) << "\n";
+        saveNode(n->left, out);
+        saveNode(n->right, out);
+    }
+
+    int countNodes(Node* n) {
+        if (n == NULL) return 0;
+        return 1 + countNodes(n->left) + countNodes(n->right);
+    }
+
+    bool toNumber(string text, int& result) {
+        if (text.length() == 0 || text.length() > 9) return false;
+        result = 0;
+        for (int i = 0; i < (int)text.length(); i++) {
+            if (text[i] < '0' || text[i] > '9') return false;
+            result = result * 10 + (text[i] - '0');
+        }
+        return true;
     }
 
     void inorder(Node* n) {
@@ -173,6 +219,10 @@ private:
 public:
     PatientTree() {
         this->root = NULL;
+    }
+
+    ~PatientTree() {
+        destroy(this->root);
     }
 
     void insert(Patient p) {
@@ -266,6 +316,61 @@ public:
         }
     }
 
-    void save(string file);
-    void load(string file);
+    void save(string file) {
+        ofstream out(file.c_str());
+        if (!out) {
+            cout << "Could not write to " << file << endl;
+            return;
+        }
+        saveNode(this->root, out);
+        cout << "Saved " << countNodes(this->root) << " patients to " << file << endl;
+    }
+
+    void load(string file) {
+        ifstream in(file.c_str());
+        if (!in) {
+            cout << "Could not open " << file << endl;
+            return;
+        }
+
+        destroy(this->root);
+        this->root = NULL;
+        this->undoStack.clear();
+
+        int loaded = 0;
+        int skipped = 0;
+        string line;
+        while (getline(in, line)) {
+            if (line.length() > 0 && line[line.length() - 1] == '\r') line.erase(line.length() - 1);
+            if (line == "") continue;
+
+            string::size_type p1 = line.find('|');
+            string::size_type p2 = string::npos;
+            string::size_type p3 = string::npos;
+            if (p1 != string::npos) p2 = line.find('|', p1 + 1);
+            if (p2 != string::npos) p3 = line.find('|', p2 + 1);
+            if (p3 == string::npos) {
+                skipped++;
+                continue;
+            }
+
+            int id, age;
+            if (!toNumber(line.substr(0, p1), id) || !toNumber(line.substr(p2 + 1, p3 - p2 - 1), age)) {
+                skipped++;
+                continue;
+            }
+            if (search(id) != NULL) {
+                skipped++;
+                continue;
+            }
+
+            Patient p(id, line.substr(p1 + 1, p2 - p1 - 1), age);
+            p.history = line.substr(p3 + 1);
+            this->root = insertNode(this->root, p);
+            loaded++;
+        }
+
+        cout << "Loaded " << loaded << " patients from " << file << endl;
+        if (skipped > 0) cout << "Skipped " << skipped << " invalid lines" << endl;
+    }
 };

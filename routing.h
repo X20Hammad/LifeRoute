@@ -46,7 +46,6 @@ public:
     }
 };
 
-// hash table with chaining, used to look up a place by name
 class PlaceTable {
 private:
     static const int SIZE = 53;
@@ -99,7 +98,6 @@ public:
         for (int i = 0; i < MAX_PLACES; i++) this->roads[i] = NULL;
     }
 
-    // call only once
     void load(string file) {
         ifstream in(file.c_str());
         if (!in) {
@@ -149,8 +147,6 @@ public:
         }
     }
 
-    // Dijkstra's algorithm, blocked roads are skipped
-    // distance is -1 if there is no route
     Route findRoute(int from, int to) {
         Route result;
         if (from < 0 || from >= this->total || to < 0 || to >= this->total) return result;
@@ -187,7 +183,6 @@ public:
 
         if (dist[to] == INF) return result;
 
-        // walk back from the destination, then reverse
         int path[MAX_PLACES];
         int length = 0;
         for (int at = to; at != -1; at = previous[at]) {
@@ -212,12 +207,9 @@ public:
             if (i < r.count - 1) cout << " -> ";
         }
         cout << endl;
-        // time is estimated at an average speed of 40 km/h
         cout << "Distance: " << r.distance << " km, about " << (r.distance * 3 + 1) / 2 << " min" << endl;
     }
 
-    // sets the blocked flag on the road in both directions
-    // returns false if the two places are not connected
     bool setBlocked(int from, int to, bool value) {
         if (from < 0 || from >= this->total || to < 0 || to >= this->total) return false;
 
@@ -254,7 +246,6 @@ public:
         bool any = false;
         for (int i = 0; i < this->total; i++) {
             for (Road* r = this->roads[i]; r != NULL; r = r->next) {
-                // each two-way road is printed once
                 if (r->blocked && i < r->to) {
                     cout << this->names[i] << " <-> " << this->names[r->to] << endl;
                     any = true;
