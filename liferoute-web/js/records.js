@@ -1,67 +1,84 @@
 // js/records.js
-// Module 3: Patient Records (AVL Tree), Undo Stack (Linked List), & Persistence
+// Phase 3: Self-Balancing AVL Tree, O(1) Delta Inverse-Command Undo Stack, & patients.txt I/O
+// Mirrors records.h (Patient, Node, Action, UndoStack, PatientTree)
 
 /**
- * Node for the Linked-List Undo Stack
+ * Inverse-command Action node for the Linked-List Undo Stack
+ * Types match records.h:
+ *  - 'I': Inserted patient -> Undo removes by ID
+ *  - 'D': Deleted patient -> Undo re-inserts previous Patient
+ *  - 'U': Updated name/age -> Undo restores previous name & age
+ *  - 'H': Added history note -> Undo removes that exact semicolon-delimited note
  */
-class StackNode {
-  constructor(actionSnapshot) {
-    this.data = actionSnapshot;
+class ActionNode {
+  constructor(type, data, text = "") {
+    this.type = type;
+    this.data = data ? { ...data } : null;
+    this.text = text;
     this.next = null;
   }
 }
 
 /**
- * Hand-written Linked-List Stack for Undo operations
+ * Hand-written Linked-List Stack storing O(1) delta undo operations (capped at maxDepth)
  */
-class UndoStack {
-  constructor() {
+export class UndoStack {
+  constructor(maxDepth = 50) {
     this.top = null;
     this.size = 0;
-  }
-
-  push(snapshot) {
-    const newNode = new StackNode(snapshot);
-    newNode.next = this.top;
-    this.top = newNode;
-    this.size++;
-  }
-
-  pop() {
-    if (!this.top) return null;
-    const popped = this.top.data;
-    this.top = this.top.next;
-    this.size--;
-    return popped;
-  }
-
-  peek() {
-    return this.top ? this.top.data : null;
-  }
-
-  isEmpty() {
-    return this.top === null;
+    this.maxDepth = maxDepth;
   }
 
   clear() {
     this.top = null;
     this.size = 0;
   }
+
+  isEmpty() {
+    return this.top === null;
+  }
+
+  push(type, data, text = "") {
+    const node = new ActionNode(type, data, text);
+    node.next = this.top;
+    this.top = node;
+    this.size++;
+
+    // Enforce bounded stack depth so memory stays O(1) per op and bounded overall
+    if (this.size > this.maxDepth) {
+      let curr = this.top;
+      for (let i = 1; i < this.maxDepth && curr.next !== null; i++) {
+        curr = curr.next;
+      }
+      curr.next = null;
+      this.size = this.maxDepth;
+    }
+  }
+
+  pop() {
+    if (this.top === null) return null;
+    const node = this.top;
+    this.top = node.next;
+    this.size--;
+    return { type: node.type, data: node.data, text: node.text };
+  }
+
+  peek() {
+    return this.top ? { type: this.top.type, data: this.top.data, text: this.top.text } : null;
+  }
 }
 
 /**
- * Node for the Self-Balancing AVL Tree
+ * AVL Tree Node (mirrors Node in records.h)
  */
 class AVLNode {
   constructor(patient) {
-    this.id = Number(patient.id);
-    this.name = patient.name;
-    this.age = Number(patient.age);
-    this.condition = patient.condition;
-    // Maintain visit history array matching C++ project specs
-    this.visitHistory = Array.isArray(patient.visitHistory)
-      ? [...patient.visitHistory]
-      : [{ condition: patient.condition, timestamp: new Date().toLocaleTimeString() }];
+    this.data = {
+      id: Number(patient.id),
+      name: String(patient.name).trim(),
+      age: Number(patient.age),
+      history: patient.history ? String(patient.history).trim() : ""
+    };
     this.left = null;
     this.right = null;
     this.height = 1;
@@ -69,314 +86,412 @@ class AVLNode {
 }
 
 /**
- * Self-Balancing AVL Tree for O(log n) Patient Management
+ * Self-Balancing AVL Tree matching PatientTree in records.h
  */
-class PatientAVLTree {
-  constructor() {
+export class PatientTree {
+  constructor(storageKey = "liferoute_patients_v2") {
     this.root = null;
+    this.undoStack = new UndoStack(50);
+    this.storageKey = storageKey;
+    this.loadFromStorage();
   }
 
-  getHeight(node) {
-    return node ? node.height : 0;
+  _height(n) {
+    return n === null ? 0 : n.height;
   }
 
-  getBalanceFactor(node) {
-    return node ? this.getHeight(node.left) - this.getHeight(node.right) : 0;
+  _balanceFactor(n) {
+    return n === null ? 0 : this._height(n.left) - this._height(n.right);
   }
 
-  updateHeight(node) {
-    if (node) {
-      node.height = 1 + Math.max(this.getHeight(node.left), this.getHeight(node.right));
-    }
+  _updateHeight(n) {
+    const l = this._height(n.left);
+    const r = this._height(n.right);
+    n.height = (l > r ? l : r) + 1;
   }
 
-  rightRotate(y) {
+  _rotateRight(y) {
     const x = y.left;
-    const T2 = x.right;
-
-    // Perform rotation
+    y.left = x.right;
     x.right = y;
-    y.left = T2;
-
-    // Update heights
-    this.updateHeight(y);
-    this.updateHeight(x);
-
+    this._updateHeight(y);
+    this._updateHeight(x);
     return x;
   }
 
-  leftRotate(x) {
+  _rotateLeft(x) {
     const y = x.right;
-    const T2 = y.left;
-
-    // Perform rotation
+    x.right = y.left;
     y.left = x;
-    x.right = T2;
-
-    // Update heights
-    this.updateHeight(x);
-    this.updateHeight(y);
-
+    this._updateHeight(x);
+    this._updateHeight(y);
     return y;
   }
 
-  insert(patient) {
-    this.root = this._insertNode(this.root, patient);
-  }
+  _balanceNode(n) {
+    this._updateHeight(n);
+    const balance = this._balanceFactor(n);
 
-  _insertNode(node, patient) {
-    const id = Number(patient.id);
-
-    // 1. Standard BST insertion
-    if (!node) {
-      return new AVLNode(patient);
-    }
-
-    if (id < node.id) {
-      node.left = this._insertNode(node.left, patient);
-    } else if (id > node.id) {
-      node.right = this._insertNode(node.right, patient);
-    } else {
-      // Duplicate ID -> Update existing patient & append to visit history
-      node.name = patient.name;
-      node.age = Number(patient.age);
-      node.condition = patient.condition;
-      if (Array.isArray(patient.visitHistory)) {
-        node.visitHistory = [...patient.visitHistory];
-      } else {
-        node.visitHistory.push({
-          condition: patient.condition,
-          timestamp: new Date().toLocaleTimeString()
-        });
+    if (balance > 1) {
+      if (this._height(n.left.left) < this._height(n.left.right)) {
+        n.left = this._rotateLeft(n.left);
       }
-      return node;
+      return this._rotateRight(n);
     }
-
-    // 2. Update height of ancestor node
-    this.updateHeight(node);
-
-    // 3. Get balance factor to check if unbalanced
-    const balance = this.getBalanceFactor(node);
-
-    // Left Left Case
-    if (balance > 1 && id < node.left.id) {
-      return this.rightRotate(node);
+    if (balance < -1) {
+      if (this._height(n.right.right) < this._height(n.right.left)) {
+        n.right = this._rotateRight(n.right);
+      }
+      return this._rotateLeft(n);
     }
-
-    // Right Right Case
-    if (balance < -1 && id > node.right.id) {
-      return this.leftRotate(node);
-    }
-
-    // Left Right Case
-    if (balance > 1 && id > node.left.id) {
-      node.left = this.leftRotate(node.left);
-      return this.rightRotate(node);
-    }
-
-    // Right Left Case
-    if (balance < -1 && id < node.right.id) {
-      node.right = this.rightRotate(node.right);
-      return this.leftRotate(node);
-    }
-
-    return node;
+    return n;
   }
 
-  _minValueNode(node) {
-    let current = node;
-    while (current.left !== null) {
-      current = current.left;
-    }
-    return current;
-  }
+  _insertNode(n, patient) {
+    if (n === null) return new AVLNode(patient);
 
-  delete(id) {
-    this.root = this._deleteNode(this.root, Number(id));
-  }
-
-  _deleteNode(node, id) {
-    if (!node) return node;
-
-    if (id < node.id) {
-      node.left = this._deleteNode(node.left, id);
-    } else if (id > node.id) {
-      node.right = this._deleteNode(node.right, id);
+    if (patient.id < n.data.id) {
+      n.left = this._insertNode(n.left, patient);
+    } else if (patient.id > n.data.id) {
+      n.right = this._insertNode(n.right, patient);
     } else {
-      // Node with only one child or no child
-      if (!node.left || !node.right) {
-        const temp = node.left ? node.left : node.right;
-        if (!temp) {
-          node = null;
-        } else {
-          node = temp;
-        }
-      } else {
-        // Node with two children: get in-order successor
-        const temp = this._minValueNode(node.right);
-        node.id = temp.id;
-        node.name = temp.name;
-        node.age = temp.age;
-        node.condition = temp.condition;
-        node.visitHistory = [...temp.visitHistory];
-        node.right = this._deleteNode(node.right, temp.id);
+      return n; // Duplicate IDs are strictly ignored by insertNode (mirrors records.h)
+    }
+
+    return this._balanceNode(n);
+  }
+
+  _removeNode(n, id) {
+    if (n === null) return null;
+
+    if (id < n.data.id) {
+      n.left = this._removeNode(n.left, id);
+    } else if (id > n.data.id) {
+      n.right = this._removeNode(n.right, id);
+    } else {
+      if (n.left === null || n.right === null) {
+        return n.left !== null ? n.left : n.right;
+      }
+      let successor = n.right;
+      while (successor.left !== null) {
+        successor = successor.left;
+      }
+      n.data = { ...successor.data };
+      n.right = this._removeNode(n.right, successor.data.id);
+    }
+
+    return this._balanceNode(n);
+  }
+
+  _cleanText(text) {
+    return String(text)
+      .replace(/\|/g, "/")
+      .replace(/[\r\n]+/g, " ")
+      .trim();
+  }
+
+  _appendNote(patientObj, note) {
+    const cleaned = this._cleanText(note);
+    if (!cleaned) return;
+    if (patientObj.history !== "") {
+      patientObj.history += "; ";
+    }
+    patientObj.history += cleaned;
+  }
+
+  /**
+   * Exact port of PatientTree::removeNote from records.h
+   */
+  _removeNote(patientObj, note) {
+    const cleaned = this._cleanText(note);
+    let h = patientObj.history;
+    let pos = h.lastIndexOf(cleaned);
+
+    while (pos !== -1) {
+      const startOk = pos === 0 || (pos >= 2 && h.slice(pos - 2, pos) === "; ");
+      const endOk =
+        pos + cleaned.length === h.length ||
+        h.slice(pos + cleaned.length, pos + cleaned.length + 2) === "; ";
+      if (startOk && endOk) break;
+      pos = pos === 0 ? -1 : h.lastIndexOf(cleaned, pos - 1);
+    }
+
+    if (pos === -1) return;
+
+    if (pos >= 2) {
+      h = h.slice(0, pos - 2) + h.slice(pos + cleaned.length);
+    } else {
+      h = h.slice(0, pos) + h.slice(pos + cleaned.length);
+      if (h.startsWith("; ")) {
+        h = h.slice(2);
       }
     }
-
-    if (!node) return node;
-
-    this.updateHeight(node);
-    const balance = this.getBalanceFactor(node);
-
-    // Left Left
-    if (balance > 1 && this.getBalanceFactor(node.left) >= 0) {
-      return this.rightRotate(node);
-    }
-
-    // Left Right
-    if (balance > 1 && this.getBalanceFactor(node.left) < 0) {
-      node.left = this.leftRotate(node.left);
-      return this.rightRotate(node);
-    }
-
-    // Right Right
-    if (balance < -1 && this.getBalanceFactor(node.right) <= 0) {
-      return this.leftRotate(node);
-    }
-
-    // Right Left
-    if (balance < -1 && this.getBalanceFactor(node.right) > 0) {
-      node.right = this.rightRotate(node.right);
-      return this.leftRotate(node);
-    }
-
-    return node;
+    patientObj.history = h;
   }
 
+  /**
+   * Search by ID in O(log n)
+   */
   search(id) {
+    const target = Number(id);
     let current = this.root;
-    const targetId = Number(id);
     while (current !== null) {
-      if (targetId === current.id) {
-        return {
-          id: current.id,
-          name: current.name,
-          age: current.age,
-          condition: current.condition,
-          visitHistory: [...current.visitHistory],
-          height: current.height,
-          balanceFactor: this.getBalanceFactor(current)
-        };
-      }
-      current = targetId < current.id ? current.left : current.right;
+      if (target === current.data.id) return current.data;
+      current = target < current.data.id ? current.left : current.right;
     }
     return null;
   }
 
   /**
-   * Returns sorted array of all patient records via In-Order Traversal
+   * Insert a NEW patient; rejects duplicate IDs instead of silently overwriting
    */
-  inOrderTraversal() {
-    const result = [];
-    this._inOrder(this.root, result);
-    return result;
-  }
+  insert(patient) {
+    const id = Number(patient.id);
+    const age = Number(patient.age);
+    const name = this._cleanText(patient.name);
+    const history = patient.history ? this._cleanText(patient.history) : "";
 
-  _inOrder(node, result) {
-    if (!node) return;
-    this._inOrder(node.left, result);
-    result.push({
-      id: node.id,
-      name: node.name,
-      age: node.age,
-      condition: node.condition,
-      visitHistory: [...node.visitHistory],
-      height: node.height,
-      balanceFactor: this.getBalanceFactor(node)
-    });
-    this._inOrder(node.right, result);
+    if (!Number.isInteger(id) || id <= 0) {
+      return { success: false, message: "Patient ID must be a positive integer." };
+    }
+    if (!name) {
+      return { success: false, message: "Patient name cannot be empty." };
+    }
+    if (!Number.isInteger(age) || age < 0 || age > 150) {
+      return { success: false, message: "Age must be between 0 and 150." };
+    }
+    if (this.search(id) !== null) {
+      return {
+        success: false,
+        message: `Patient ID #${id} already exists. Switch to "Log Visit / Update" to modify.`
+      };
+    }
+
+    const newPatient = { id, name, age, history };
+    this.root = this._insertNode(this.root, newPatient);
+    this.undoStack.push("I", newPatient);
+    this.saveToStorage();
+
+    return {
+      success: true,
+      patient: newPatient,
+      message: `Inserted patient #${id} (${name}) into AVL Tree.`
+    };
   }
 
   /**
-   * Formats tree structure for the live DSA Inspector Drawer
+   * Update existing patient name/age and/or append a visit history note
    */
-  getDebugString() {
-    const nodes = this.inOrderTraversal();
-    if (nodes.length === 0) return "Empty AVL Tree (0 nodes)";
-    return nodes
-      .map(
-        (n) =>
-          `[ID: ${n.id}] ${n.name} (Age: ${n.age}) | H:${n.height} BF:${n.balanceFactor >= 0 ? "+" + n.balanceFactor : n.balanceFactor}`
-      )
-      .join("\n");
-  }
-}
-
-/**
- * Controller wrapping AVL Tree, Undo Stack, and localStorage / patients.txt helpers
- */
-class PatientRecordsManager {
-  constructor(storageKey = "liferoute_patients_v1") {
-    this.storageKey = storageKey;
-    this.tree = new PatientAVLTree();
-    this.undoStack = new UndoStack();
-    this.loadFromStorage();
-  }
-
-  _saveSnapshotForUndo(actionLabel) {
-    const currentRecords = this.tree.inOrderTraversal();
-    this.undoStack.push({
-      action: actionLabel,
-      records: JSON.parse(JSON.stringify(currentRecords))
-    });
-  }
-
-  addOrUpdatePatient(patient) {
-    const existing = this.tree.search(patient.id);
-    this._saveSnapshotForUndo(existing ? `Update ID ${patient.id}` : `Add ID ${patient.id}`);
-    this.tree.insert(patient);
-    this.saveToStorage();
-    return {
-      status: existing ? "updated" : "added",
-      patient: this.tree.search(patient.id)
-    };
-  }
-
-  deletePatient(id) {
-    const existing = this.tree.search(id);
-    if (!existing) return false;
-    this._saveSnapshotForUndo(`Delete ID ${id}`);
-    this.tree.delete(id);
-    this.saveToStorage();
-    return true;
-  }
-
-  searchPatient(id) {
-    return this.tree.search(id);
-  }
-
-  undoLastAction() {
-    if (this.undoStack.isEmpty()) {
-      return { success: false, message: "Nothing to undo (Stack is empty)." };
+  updateAndAddVisit(id, { name, age, note } = {}) {
+    const targetId = Number(id);
+    const existing = this.search(targetId);
+    if (!existing) {
+      return { success: false, message: `Patient ID #${targetId} not found in AVL Tree.` };
     }
-    const snapshot = this.undoStack.pop();
-    this.tree = new PatientAVLTree();
-    snapshot.records.forEach((rec) => this.tree.insert(rec));
+
+    let changed = false;
+
+    const cleanName = name !== undefined ? this._cleanText(name) : "";
+    const parsedAge = age !== undefined && age !== "" ? Number(age) : existing.age;
+
+    if ((cleanName && cleanName !== existing.name) || parsedAge !== existing.age) {
+      if (!Number.isInteger(parsedAge) || parsedAge < 0 || parsedAge > 150) {
+        return { success: false, message: "Age must be between 0 and 150." };
+      }
+      this.undoStack.push("U", { ...existing });
+      if (cleanName) existing.name = cleanName;
+      existing.age = parsedAge;
+      changed = true;
+    }
+
+    const cleanNote = note !== undefined ? this._cleanText(note) : "";
+    if (cleanNote) {
+      this.undoStack.push("H", { ...existing }, cleanNote);
+      this._appendNote(existing, cleanNote);
+      changed = true;
+    }
+
+    if (!changed) {
+      return { success: false, message: "No changes provided to update." };
+    }
+
     this.saveToStorage();
     return {
       success: true,
-      message: `Reverted: ${snapshot.action}`
+      patient: existing,
+      message: `Updated patient #${targetId} (${existing.name}).`
     };
   }
 
+  /**
+   * System-logged history note (mirrors PatientTree::logHistory during ambulance dispatch)
+   */
+  logHistory(id, note) {
+    const p = this.search(id);
+    if (p !== null) {
+      this._appendNote(p, note);
+      this.saveToStorage();
+    }
+  }
+
+  /**
+   * Delete patient by ID and push 'D' snapshot onto UndoStack
+   */
+  remove(id) {
+    const targetId = Number(id);
+    const existing = this.search(targetId);
+    if (!existing) {
+      return { success: false, message: `Patient ID #${targetId} not found.` };
+    }
+    this.undoStack.push("D", { ...existing });
+    this.root = this._removeNode(this.root, targetId);
+    this.saveToStorage();
+    return { success: true, message: `Deleted patient #${targetId} (${existing.name}).` };
+  }
+
+  /**
+   * Pop inverse delta command from UndoStack and revert AVL Tree in O(log n)
+   */
+  undo() {
+    if (this.undoStack.isEmpty()) {
+      return { success: false, message: "Nothing to undo (Undo Stack is empty)." };
+    }
+
+    const action = this.undoStack.pop();
+    let msg = "";
+
+    if (action.type === "I") {
+      this.root = this._removeNode(this.root, action.data.id);
+      msg = `Undid inserting patient #${action.data.id} (${action.data.name}).`;
+    } else if (action.type === "D") {
+      this.root = this._insertNode(this.root, action.data);
+      msg = `Restored deleted patient #${action.data.id} (${action.data.name}).`;
+    } else if (action.type === "H") {
+      const p = this.search(action.data.id);
+      if (p !== null) {
+        this._removeNote(p, action.text);
+      }
+      msg = `Undid history note "${action.text}" for patient #${action.data.id}.`;
+    } else if (action.type === "U") {
+      const p = this.search(action.data.id);
+      if (p !== null) {
+        p.name = action.data.name;
+        p.age = action.data.age;
+      }
+      msg = `Reverted profile edit for patient #${action.data.id}.`;
+    }
+
+    this.saveToStorage();
+    return { success: true, message: msg };
+  }
+
+  isEmpty() {
+    return this.root === null;
+  }
+
+  /**
+   * In-order traversal returning sorted patient objects with AVL metadata
+   */
   getAllPatients() {
-    return this.tree.inOrderTraversal();
+    const list = [];
+    const traverse = (n) => {
+      if (n === null) return;
+      traverse(n.left);
+      list.push({
+        ...n.data,
+        height: n.height,
+        balanceFactor: this._balanceFactor(n)
+      });
+      traverse(n.right);
+    };
+    traverse(this.root);
+    return list;
+  }
+
+  /**
+   * Pre-order traversal matching PatientTree::saveNode in records.h
+   */
+  exportPatientsTxt() {
+    const lines = [];
+    const saveNode = (n) => {
+      if (n === null) return;
+      lines.push(
+        `${n.data.id}|${this._cleanText(n.data.name)}|${n.data.age}|${this._cleanText(n.data.history)}`
+      );
+      saveNode(n.left);
+      saveNode(n.right);
+    };
+    saveNode(this.root);
+    return lines.join("\n");
+  }
+
+  /**
+   * Parse C++ pipe-delimited patients.txt (mirrors PatientTree::load in records.h)
+   */
+  importPatientsTxt(rawText) {
+    const lines = String(rawText).split(/\r?\n/);
+    const parsedPatients = [];
+    const seenIds = new Set();
+    let skipped = 0;
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+
+      const p1 = line.indexOf("|");
+      const p2 = p1 !== -1 ? line.indexOf("|", p1 + 1) : -1;
+      const p3 = p2 !== -1 ? line.indexOf("|", p2 + 1) : -1;
+
+      if (p3 === -1) {
+        skipped++;
+        continue;
+      }
+
+      const idStr = line.slice(0, p1).trim();
+      const name = line.slice(p1 + 1, p2).trim();
+      const ageStr = line.slice(p2 + 1, p3).trim();
+      const history = line.slice(p3 + 1).trim();
+
+      if (!/^\d{1,9}$/.test(idStr) || !/^\d{1,3}$/.test(ageStr)) {
+        skipped++;
+        continue;
+      }
+
+      const id = Number(idStr);
+      const age = Number(ageStr);
+
+      if (id <= 0 || age > 150 || !name || seenIds.has(id)) {
+        skipped++;
+        continue;
+      }
+
+      seenIds.add(id);
+      parsedPatients.push({ id, name, age, history });
+    }
+
+    this.root = null;
+    this.undoStack.clear();
+    for (const p of parsedPatients) {
+      this.root = this._insertNode(this.root, p);
+    }
+    this.saveToStorage();
+
+    return {
+      loaded: parsedPatients.length,
+      skipped,
+      message: `Loaded ${parsedPatients.length} patients from patients.txt${skipped > 0 ? ` (skipped ${skipped} invalid lines)` : ""}.`
+    };
   }
 
   saveToStorage() {
     try {
-      const data = this.tree.inOrderTraversal();
-      localStorage.setItem(this.storageKey, JSON.stringify(data));
+      const nodes = this.getAllPatients().map(({ id, name, age, history }) => ({
+        id,
+        name,
+        age,
+        history
+      }));
+      localStorage.setItem(this.storageKey, JSON.stringify(nodes));
     } catch (err) {
       console.warn("Unable to save patients to localStorage:", err);
     }
@@ -388,32 +503,32 @@ class PatientRecordsManager {
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        this.tree = new PatientAVLTree();
-        parsed.forEach((p) => this.tree.insert(p));
+        this.root = null;
+        for (const p of parsed) {
+          this.root = this._insertNode(this.root, p);
+        }
       }
     } catch (err) {
       console.warn("Unable to load patients from localStorage:", err);
     }
   }
 
-  /**
-   * Exports records in pipe-delimited format compatible with C++ patients.txt
-   */
-  exportAsPatientsTxt() {
-    const records = this.tree.inOrderTraversal();
-    return records
-      .map((p) => `${p.id}|${p.name}|${p.age}|${p.condition}`)
-      .join("\n");
+  clearAll() {
+    this.root = null;
+    this.undoStack.clear();
+    this.saveToStorage();
   }
 
-  clearAll(recordUndo = true) {
-    if (recordUndo && this.tree.root !== null) {
-      this._saveSnapshotForUndo("Clear All Patients");
-    }
-    this.tree = new PatientAVLTree();
-    this.saveToStorage();
+  getDebugString() {
+    const nodes = this.getAllPatients();
+    if (nodes.length === 0) return "Empty AVL Tree (0 nodes)";
+    return nodes
+      .map((n) => {
+        const bf = n.balanceFactor >= 0 ? `+${n.balanceFactor}` : `${n.balanceFactor}`;
+        return `[ID: ${n.id}] ${n.name} (${n.age}y) | H:${n.height} BF:${bf} | Stack:${this.undoStack.size}`;
+      })
+      .join("\n");
   }
 }
 
-// Expose global instance for Module 6 (app.js)
-window.recordsManager = new PatientRecordsManager();
+export const patientTree = new PatientTree();

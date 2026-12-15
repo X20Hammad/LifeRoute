@@ -1,137 +1,203 @@
 // js/routing.js
-// Module 4: Location Hash Table (Chaining), Adjacency List Graph, & Dijkstra's Algorithm
+// Phase 2: Separate-Chaining Hash Table (SIZE = 53), Adjacency List Graph, & Min-Heap Dijkstra
+
+import { MAP_DATA } from "../data/map-data.js";
 
 /**
- * Node for Hash Table Separate Chaining
+ * Reusable Binary Min-Heap Priority Queue for O((V + E) log V) Dijkstra
+ */
+export class DijkstraMinHeap {
+  constructor() {
+    this.heap = [];
+  }
+
+  isEmpty() {
+    return this.heap.length === 0;
+  }
+
+  push(nodeId, dist) {
+    this.heap.push({ nodeId, dist });
+    this._bubbleUp(this.heap.length - 1);
+  }
+
+  pop() {
+    if (this.heap.length === 0) return null;
+    const min = this.heap[0];
+    const last = this.heap.pop();
+    if (this.heap.length > 0) {
+      this.heap[0] = last;
+      this._bubbleDown(0);
+    }
+    return min;
+  }
+
+  _bubbleUp(idx) {
+    while (idx > 0) {
+      const parent = Math.floor((idx - 1) / 2);
+      if (this.heap[idx].dist < this.heap[parent].dist) {
+        [this.heap[idx], this.heap[parent]] = [this.heap[parent], this.heap[idx]];
+        idx = parent;
+      } else {
+        break;
+      }
+    }
+  }
+
+  _bubbleDown(idx) {
+    const len = this.heap.length;
+    while (true) {
+      let smallest = idx;
+      const left = 2 * idx + 1;
+      const right = 2 * idx + 2;
+
+      if (left < len && this.heap[left].dist < this.heap[smallest].dist) {
+        smallest = left;
+      }
+      if (right < len && this.heap[right].dist < this.heap[smallest].dist) {
+        smallest = right;
+      }
+      if (smallest === idx) break;
+
+      [this.heap[idx], this.heap[smallest]] = [this.heap[smallest], this.heap[idx]];
+      idx = smallest;
+    }
+  }
+}
+
+/**
+ * Node for Hash Table Separate Chaining (mirrors HashNode in routing.h)
  */
 class HashNode {
-  constructor(key, value) {
-    this.key = key;     // Normalized place name
-    this.value = value; // Location node ID
+  constructor(key, displayName, value) {
+    this.key = key;                 // Normalized lowercase lookup key
+    this.displayName = displayName; // Original place name (e.g., "PIMS Hospital")
+    this.value = value;             // Location ID
     this.next = null;
   }
 }
 
 /**
- * Hand-written Hash Table with Separate Chaining for O(1) average place-name lookup
+ * Hand-written Hash Table with Separate Chaining (SIZE = 53 matching PlaceTable in routing.h)
  */
-class LocationHashTable {
-  constructor(bucketCount = 7) {
-    this.bucketCount = bucketCount;
-    this.buckets = new Array(bucketCount).fill(null);
+export class PlaceTable {
+  constructor(size = MAP_DATA.HASH_TABLE_SIZE || 53) {
+    this.size = size;
+    this.buckets = new Array(this.size).fill(null);
   }
 
   _hash(key) {
     const normalized = String(key).trim().toLowerCase();
-    let hash = 0;
-    const prime = 31;
+    let h = 0;
     for (let i = 0; i < normalized.length; i++) {
-      hash = (hash * prime + normalized.charCodeAt(i)) % this.bucketCount;
+      h = (h * 31 + normalized.charCodeAt(i)) % this.size;
     }
-    return hash;
+    return h;
   }
 
-  insert(name, locationId) {
+  insert(name, value) {
     const normalized = String(name).trim().toLowerCase();
-    const index = this._hash(normalized);
-    let head = this.buckets[index];
+    const h = this._hash(normalized);
 
-    // Update if key already exists
-    let curr = head;
-    while (curr) {
+    let curr = this.buckets[h];
+    while (curr !== null) {
       if (curr.key === normalized) {
-        curr.value = locationId;
+        curr.value = value;
+        curr.displayName = name;
         return;
       }
       curr = curr.next;
     }
 
-    // Insert at head of chain
-    const newNode = new HashNode(normalized, locationId);
-    newNode.next = head;
-    this.buckets[index] = newNode;
+    const node = new HashNode(normalized, name, value);
+    node.next = this.buckets[h];
+    this.buckets[h] = node;
   }
 
-  get(name) {
+  find(name) {
     const normalized = String(name).trim().toLowerCase();
-    const index = this._hash(normalized);
-    let curr = this.buckets[index];
-    while (curr) {
-      if (curr.key === normalized) {
-        return curr.value;
-      }
-      curr = curr.next;
+    const h = this._hash(normalized);
+    for (let n = this.buckets[h]; n !== null; n = n.next) {
+      if (n.key === normalized) return n.value;
     }
-    return null;
+    return -1;
   }
 
   /**
-   * Formats chaining buckets for the live DSA Inspector Drawer
+   * Formats active (non-null) buckets plus collision summary for the live DSA drawer
    */
   getDebugString() {
-    return this.buckets
-      .map((head, idx) => {
+    const lines = [];
+    let occupied = 0;
+    let collisions = 0;
+
+    for (let i = 0; i < this.size; i++) {
+      if (this.buckets[i] !== null) {
+        occupied++;
         const chain = [];
-        let curr = head;
-        while (curr) {
-          chain.push(`"${curr.key}" -> #${curr.value}`);
+        let curr = this.buckets[i];
+        while (curr !== null) {
+          chain.push(`"${curr.displayName}" -> #${curr.value}`);
           curr = curr.next;
         }
-        return `Bucket[${idx}]: ${chain.length > 0 ? chain.join(" -> ") : "NULL"}`;
-      })
-      .join("\n");
+        if (chain.length > 1) collisions += chain.length - 1;
+        lines.push(`Bucket[${String(i).padStart(2, "0")}]: ${chain.join(" -> ")}`);
+      }
+    }
+
+    const header = `Table Size: ${this.size} | Occupied: ${occupied} | Collisions: ${collisions}`;
+    return [header, "-----------------------------------------", ...lines].join("\n");
   }
 }
 
 /**
- * Adjacency List Graph & Dijkstra Shortest Path Router
+ * Adjacency List CityMap & Min-Heap Dijkstra Shortest Path Engine
  */
-class CityRoutingGraph {
-  constructor(mapData) {
-    this.avgSpeedKmh = mapData.AVG_SPEED_KMH || 40;
+export class CityMap {
+  constructor(mapData = MAP_DATA) {
     this.locations = JSON.parse(JSON.stringify(mapData.locations));
     this.roads = JSON.parse(JSON.stringify(mapData.roads));
+    this.locationById = new Map();
     this.adjList = new Map();
-    this.placeLookup = new LocationHashTable(7);
+    this.table = new PlaceTable(mapData.HASH_TABLE_SIZE || 53);
 
     this._buildGraph();
   }
 
   _buildGraph() {
+    this.locationById.clear();
     this.adjList.clear();
 
-    // Register vertices and populate Hash Table
-    this.locations.forEach((loc) => {
+    for (const loc of this.locations) {
+      this.locationById.set(loc.id, loc);
       this.adjList.set(loc.id, []);
-      this.placeLookup.insert(loc.name, loc.id);
-    });
+      this.table.insert(loc.name, loc.id);
+    }
 
-    // Populate undirected weighted edges
     this.roads.forEach((road, roadIndex) => {
-      this.adjList.get(road.from).push({
-        to: road.to,
-        distance: road.distance,
-        roadIndex
-      });
-      this.adjList.get(road.to).push({
-        to: road.from,
-        distance: road.distance,
-        roadIndex
-      });
+      this.adjList.get(road.from).push({ to: road.to, distance: road.distance, roadIndex });
+      this.adjList.get(road.to).push({ to: road.from, distance: road.distance, roadIndex });
     });
-  }
-
-  getLocationById(id) {
-    return this.locations.find((loc) => loc.id === Number(id)) || null;
-  }
-
-  getLocationIdByName(name) {
-    return this.placeLookup.get(name);
   }
 
   /**
-   * Toggle block/unblock status on a road edge
+   * O(1) lookup by location ID
    */
+  getLocationById(id) {
+    return this.locationById.get(Number(id)) || null;
+  }
+
+  /**
+   * O(1) average hash-table lookup by place name (mirrors CityMap::findPlace)
+   */
+  findPlace(name) {
+    return this.table.find(name);
+  }
+
+  placeName(id) {
+    const loc = this.getLocationById(id);
+    return loc ? loc.name : "Unknown";
+  }
+
   toggleRoadBlock(fromId, toId) {
     const u = Number(fromId);
     const v = Number(toId);
@@ -143,99 +209,87 @@ class CityRoutingGraph {
     return road;
   }
 
-  setRoadBlocked(fromId, toId, blockedState) {
+  setBlocked(fromId, toId, blocked) {
     const u = Number(fromId);
     const v = Number(toId);
     const road = this.roads.find(
       (r) => (r.from === u && r.to === v) || (r.from === v && r.to === u)
     );
-    if (road) {
-      road.isBlocked = Boolean(blockedState);
-    }
-    return road;
+    if (!road) return false;
+    road.isBlocked = Boolean(blocked);
+    return true;
   }
 
   resetAllRoadblocks() {
-    this.roads.forEach((r) => {
-      r.isBlocked = false;
-    });
+    for (const road of this.roads) {
+      road.isBlocked = false;
+    }
   }
 
   /**
-   * Dijkstra's Algorithm avoiding blocked roads
-   * Returns { found, path, pathNames, distanceKm, etaMinutes }
+   * Dijkstra's Algorithm backed by binary Min-Heap: O((V + E) log V)
+   * Uses exact C++ ETA formula from routing.h: Math.floor((distance * 3 + 1) / 2)
    */
-  findShortestPath(startId, endId) {
-    const src = Number(startId);
-    const dest = Number(endId);
+  findRoute(fromId, toId) {
+    const src = Number(fromId);
+    const dest = Number(toId);
+
+    if (!this.locationById.has(src) || !this.locationById.has(dest)) {
+      return { found: false, path: [], pathNames: [], distanceKm: -1, etaMinutes: -1 };
+    }
 
     if (src === dest) {
-      const loc = this.getLocationById(src);
       return {
         found: true,
         path: [src],
-        pathNames: loc ? [loc.name] : [],
+        pathNames: [this.placeName(src)],
         distanceKm: 0,
         etaMinutes: 0
       };
     }
 
-    const distances = new Map();
+    const dist = new Map();
     const previous = new Map();
     const visited = new Set();
 
-    this.locations.forEach((loc) => {
-      distances.set(loc.id, Infinity);
+    for (const loc of this.locations) {
+      dist.set(loc.id, Infinity);
       previous.set(loc.id, null);
-    });
-    distances.set(src, 0);
+    }
+    dist.set(src, 0);
 
-    // Simple priority selection over vertices (V = 12)
-    while (visited.size < this.locations.length) {
-      let currentId = null;
-      let smallestDist = Infinity;
+    const pq = new DijkstraMinHeap();
+    pq.push(src, 0);
 
-      for (const [nodeId, dist] of distances.entries()) {
-        if (!visited.has(nodeId) && dist < smallestDist) {
-          smallestDist = dist;
-          currentId = nodeId;
-        }
-      }
+    while (!pq.isEmpty()) {
+      const { nodeId: u, dist: currentDist } = pq.pop();
 
-      if (currentId === null || currentId === dest) {
-        break;
-      }
+      if (visited.has(u)) continue;
+      visited.add(u);
 
-      visited.add(currentId);
+      if (u === dest) break;
 
-      const neighbors = this.adjList.get(currentId) || [];
+      const neighbors = this.adjList.get(u) || [];
       for (const edge of neighbors) {
-        const roadObj = this.roads[edge.roadIndex];
-        // Skip blocked roads so Dijkstra dynamically reroutes around them
-        if (roadObj && roadObj.isBlocked) continue;
+        const road = this.roads[edge.roadIndex];
+        if (road && road.isBlocked) continue;
 
         if (!visited.has(edge.to)) {
-          const candidateDist = distances.get(currentId) + edge.distance;
-          if (candidateDist < distances.get(edge.to)) {
-            distances.set(edge.to, candidateDist);
-            previous.set(edge.to, currentId);
+          const candidate = currentDist + edge.distance;
+          if (candidate < dist.get(edge.to)) {
+            dist.set(edge.to, candidate);
+            previous.set(edge.to, u);
+            pq.push(edge.to, candidate);
           }
         }
       }
     }
 
-    const totalDistance = distances.get(dest);
+    const totalDistance = dist.get(dest);
     if (totalDistance === undefined || totalDistance === Infinity) {
-      return {
-        found: false,
-        path: [],
-        pathNames: [],
-        distanceKm: Infinity,
-        etaMinutes: Infinity
-      };
+      return { found: false, path: [], pathNames: [], distanceKm: -1, etaMinutes: -1 };
     }
 
-    // Reconstruct shortest path
     const path = [];
     let crawl = dest;
     while (crawl !== null) {
@@ -243,24 +297,18 @@ class CityRoutingGraph {
       crawl = previous.get(crawl);
     }
 
-    const pathNames = path.map((id) => {
-      const loc = this.getLocationById(id);
-      return loc ? loc.name : `Node ${id}`;
-    });
-
-    const distanceKm = Number(totalDistance.toFixed(2));
-    // ETA at 40 km/h average speed
-    const etaMinutes = Math.max(1, Math.round((distanceKm / this.avgSpeedKmh) * 60));
+    const pathNames = path.map((id) => this.placeName(id));
+    // Exact C++ integer ETA formula from routing.h: (r.distance * 3 + 1) / 2
+    const etaMinutes = Math.floor((totalDistance * 3 + 1) / 2);
 
     return {
       found: true,
       path,
       pathNames,
-      distanceKm,
+      distanceKm: totalDistance,
       etaMinutes
     };
   }
 }
 
-// Expose global instance for Module 5 (dispatch.js) & Module 6 (app.js)
-window.routingGraph = new CityRoutingGraph(MAP_DATA);
+export const cityMap = new CityMap(MAP_DATA);
