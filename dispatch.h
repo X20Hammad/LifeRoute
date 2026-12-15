@@ -320,5 +320,86 @@ public:
         cout << "Patients waiting for a bed: " << this->bedQueue.size() << endl;
     }
 
-    void dispatchNext(CityMap& map, PatientTree& patients);
+    // serves the most urgent request: nearest free ambulance, nearest hospital with a bed
+    void dispatchNext(CityMap& map, PatientTree& patients) {
+        if (this->requests.isEmpty()) {
+            cout << "No pending requests" << endl;
+            return;
+        }
+
+        Request r = this->requests.peek();
+
+        if (map.placeName(r.place) == "Unknown") {
+            this->requests.pop();
+            cout << "Request for patient " << r.patientId << " discarded: invalid location" << endl;
+            return;
+        }
+
+        Patient* p = patients.search(r.patientId);
+        if (p == NULL) {
+            this->requests.pop();
+            cout << "Request for patient " << r.patientId << " discarded: patient not found" << endl;
+            return;
+        }
+
+        // nearest available ambulance that can reach the patient
+        int bestAmbulance = -1;
+        Route toPatient;
+        for (int i = 0; i < this->ambulanceCount; i++) {
+            if (!this->ambulances[i].available) continue;
+            Route rt = map.findRoute(this->ambulances[i].place, r.place);
+            if (rt.distance < 0) continue;
+            if (bestAmbulance == -1 || rt.distance < toPatient.distance) {
+                bestAmbulance = i;
+                toPatient = rt;
+            }
+        }
+        if (bestAmbulance == -1) {
+            cout << "No ambulance can reach patient " << r.patientId << " right now, the request is still waiting" << endl;
+            return;
+        }
+
+        // nearest reachable hospital, hospitals with a free bed come first
+        int bestHospital = -1;
+        bool bestHasBed = false;
+        Route toHospital;
+        for (int i = 0; i < this->hospitalCount; i++) {
+            Route rt = map.findRoute(r.place, this->hospitals[i].place);
+            if (rt.distance < 0) continue;
+            bool hasBed = this->hospitals[i].freeBeds > 0;
+
+            bool better = false;
+            if (bestHospital == -1) better = true;
+            else if (hasBed && !bestHasBed) better = true;
+            else if (hasBed == bestHasBed && rt.distance < toHospital.distance) better = true;
+
+            if (better) {
+                bestHospital = i;
+                bestHasBed = hasBed;
+                toHospital = rt;
+            }
+        }
+        if (bestHospital == -1) {
+            cout << "No hospital can be reached from patient " << r.patientId << "'s location, the request is still waiting" << endl;
+            return;
+        }
+
+        this->requests.pop();
+        this->ambulances[bestAmbulance].available = false;
+
+        cout << "Dispatching ambulance " << this->ambulances[bestAmbulance].id << " for " << p->name
+             << " (patient " << p->id << ", severity " << r.severity << ")" << endl;
+        cout << "Ambulance to patient:" << endl;
+        map.printRoute(toPatient);
+        cout << "Patient to " << this->hospitals[bestHospital].name << ":" << endl;
+        map.printRoute(toHospital);
+
+        bool gotBed = admit(bestHospital, r.patientId);
+        patients.addHistory(r.patientId, "Ambulance dispatched to " + this->hospitals[bestHospital].name);
+
+        if (gotBed) cout << "Bed reserved at " << this->hospitals[bestHospital].name << endl;
+
+        // the ambulance stays busy until freeAmbulance is called
+        this->ambulances[bestAmbulance].place = this->hospitals[bestHospital].place;
+    }
 };
