@@ -54,7 +54,7 @@ private:
     int hash(string key) {
         int h = 0;
         for (int i = 0; i < (int)key.length(); i++) {
-            h = (h * 31 + key[i]) % SIZE;
+            h = (h * 31 + (unsigned char)key[i]) % SIZE;
         }
         return h;
     }

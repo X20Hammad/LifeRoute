@@ -89,6 +89,13 @@ public:
         return true;
     }
 
+    bool contains(int patientId) {
+        for (int i = 0; i < this->count; i++) {
+            if (this->items[i].patientId == patientId) return true;
+        }
+        return false;
+    }
+
     Request peek() {
         return this->items[0];
     }
@@ -182,6 +189,7 @@ public:
 
 const int MAX_AMBULANCES = 20;
 const int MAX_HOSPITALS = 10;
+const int MAX_ACTIVE = 100;
 
 class Dispatcher {
 private:
@@ -189,12 +197,23 @@ private:
     BedQueue bedQueue;
     Ambulance ambulances[MAX_AMBULANCES];
     Hospital hospitals[MAX_HOSPITALS];
+    int activeId[MAX_ACTIVE];
+    int activeHospital[MAX_ACTIVE];
+    int activeCount;
     int ambulanceCount;
     int hospitalCount;
     int nextOrder;
 
+    int findActive(int patientId) {
+        for (int i = 0; i < this->activeCount; i++) {
+            if (this->activeId[i] == patientId) return i;
+        }
+        return -1;
+    }
+
 public:
     Dispatcher() {
+        this->activeCount = 0;
         this->ambulanceCount = 0;
         this->hospitalCount = 0;
         this->nextOrder = 1;
@@ -240,6 +259,18 @@ public:
             cout << "Severity must be between 1 and 5" << endl;
             return false;
         }
+        if (findActive(r.patientId) != -1) {
+            cout << "Patient " << r.patientId << " is already admitted or waiting for a bed" << endl;
+            return false;
+        }
+        if (this->requests.contains(r.patientId)) {
+            cout << "Patient " << r.patientId << " already has a pending request" << endl;
+            return false;
+        }
+        if (this->activeCount + this->requests.size() >= MAX_ACTIVE) {
+            cout << "Too many active patients" << endl;
+            return false;
+        }
         r.order = this->nextOrder;
         if (!this->requests.push(r)) return false;
         this->nextOrder++;
@@ -276,30 +307,50 @@ public:
             cout << "Hospital not found" << endl;
             return false;
         }
+        if (findActive(patientId) != -1 || this->activeCount == MAX_ACTIVE) {
+            cout << "Patient " << patientId << " cannot be admitted again" << endl;
+            return false;
+        }
+
+        this->activeId[this->activeCount] = patientId;
         if (this->hospitals[hospital].freeBeds > 0) {
             this->hospitals[hospital].freeBeds--;
+            this->activeHospital[this->activeCount] = hospital;
+            this->activeCount++;
             return true;
         }
         this->bedQueue.enqueue(patientId);
+        this->activeHospital[this->activeCount] = -1;
+        this->activeCount++;
         cout << "No free beds, patient " << patientId << " is waiting" << endl;
         return false;
     }
 
-    void discharge(int hospital) {
-        if (hospital < 0 || hospital >= this->hospitalCount) {
-            cout << "Hospital not found" << endl;
+    void discharge(int patientId) {
+        int index = findActive(patientId);
+        if (index == -1) {
+            cout << "Patient " << patientId << " is not admitted to any hospital" << endl;
             return;
         }
+        int hospital = this->activeHospital[index];
+        if (hospital == -1) {
+            cout << "Patient " << patientId << " is still waiting for a bed" << endl;
+            return;
+        }
+
+        this->activeCount--;
+        this->activeId[index] = this->activeId[this->activeCount];
+        this->activeHospital[index] = this->activeHospital[this->activeCount];
+
         if (!this->bedQueue.isEmpty()) {
-            int patientId = this->bedQueue.dequeue();
-            cout << "Patient " << patientId << " admitted to " << this->hospitals[hospital].name << endl;
+            int waiting = this->bedQueue.dequeue();
+            this->activeHospital[findActive(waiting)] = hospital;
+            cout << "Patient " << patientId << " discharged, patient " << waiting << " admitted to "
+                 << this->hospitals[hospital].name << endl;
             return;
         }
-        if (this->hospitals[hospital].freeBeds < this->hospitals[hospital].totalBeds) {
-            this->hospitals[hospital].freeBeds++;
-            cout << "A bed was freed at " << this->hospitals[hospital].name << endl;
-        }
-        else cout << "All beds are already free" << endl;
+        this->hospitals[hospital].freeBeds++;
+        cout << "Patient " << patientId << " discharged, a bed was freed at " << this->hospitals[hospital].name << endl;
     }
 
     void showStatus(CityMap& map) {
@@ -396,7 +447,7 @@ public:
         map.printRoute(toHospital);
 
         bool gotBed = admit(bestHospital, r.patientId);
-        patients.addHistory(r.patientId, "Ambulance dispatched to " + this->hospitals[bestHospital].name);
+        patients.logHistory(r.patientId, "Ambulance dispatched to " + this->hospitals[bestHospital].name);
 
         if (gotBed) cout << "Bed reserved at " << this->hospitals[bestHospital].name << endl;
 

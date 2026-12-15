@@ -42,11 +42,13 @@ class Action {
 public:
     char type;
     Patient data;
+    string text;
     Action* next;
 
-    Action(char type, Patient data) {
+    Action(char type, Patient data, string text) {
         this->type = type;
         this->data = data;
+        this->text = text;
         this->next = NULL;
     }
 };
@@ -76,8 +78,8 @@ public:
         return this->top == NULL;
     }
 
-    void push(char type, Patient data) {
-        Action* a = new Action(type, data);
+    void push(char type, Patient data, string text = "") {
+        Action* a = new Action(type, data, text);
         a->next = this->top;
         this->top = a;
     }
@@ -209,6 +211,31 @@ private:
         return true;
     }
 
+    void appendNote(Patient* p, string note) {
+        if (p->history != "") p->history = p->history + "; ";
+        p->history = p->history + note;
+    }
+
+    void removeNote(Patient* p, string note) {
+        string h = p->history;
+        string::size_type pos = h.rfind(note);
+        while (pos != string::npos) {
+            bool startOk = pos == 0 || (pos >= 2 && h.substr(pos - 2, 2) == "; ");
+            bool endOk = pos + note.length() == h.length() || h.substr(pos + note.length(), 2) == "; ";
+            if (startOk && endOk) break;
+            if (pos == 0) pos = string::npos;
+            else pos = h.rfind(note, pos - 1);
+        }
+        if (pos == string::npos) return;
+
+        if (pos >= 2) h.erase(pos - 2, note.length() + 2);
+        else {
+            h.erase(pos, note.length());
+            if (h.substr(0, 2) == "; ") h.erase(0, 2);
+        }
+        p->history = h;
+    }
+
     void inorder(Node* n) {
         if (n == NULL) return;
         inorder(n->left);
@@ -289,9 +316,17 @@ public:
             cout << "Patient not found" << endl;
             return;
         }
-        this->undoStack.push('U', *p);
-        if (p->history != "") p->history = p->history + "; ";
-        p->history = p->history + note;
+        this->undoStack.push('H', *p, note);
+        appendNote(p, note);
+    }
+
+    void logHistory(int id, string note) {
+        Patient* p = search(id);
+        if (p != NULL) appendNote(p, note);
+    }
+
+    bool isEmpty() {
+        return this->root == NULL;
     }
 
     void undo() {
@@ -309,9 +344,17 @@ public:
             this->root = insertNode(this->root, a.data);
             cout << "Restored patient " << a.data.id << endl;
         }
+        else if (a.type == 'H') {
+            Patient* p = search(a.data.id);
+            if (p != NULL) removeNote(p, a.text);
+            cout << "Undid note for patient " << a.data.id << endl;
+        }
         else {
             Patient* p = search(a.data.id);
-            if (p != NULL) *p = a.data;
+            if (p != NULL) {
+                p->name = a.data.name;
+                p->age = a.data.age;
+            }
             cout << "Undid change to patient " << a.data.id << endl;
         }
     }

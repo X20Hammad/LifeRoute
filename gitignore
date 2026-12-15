@@ -1,0 +1,14 @@
+.vs/
+Debug/
+Release/
+x64/
+*.exe
+*.obj
+*.ilk
+*.pdb
+*.ipch
+*.sqlite
+*.o
+app
+a.out
+patients.txt

@@ -144,15 +144,19 @@ void addRequest(Dispatcher& dispatcher, CityMap& city, PatientTree& patients) {
 }
 
 void dischargePatient(Dispatcher& dispatcher) {
-    for (int i = 0; i < dispatcher.getHospitalCount(); i++) {
-        cout << i + 1 << ". " << dispatcher.getHospitalName(i) << endl;
+    int id = readNumber("Patient ID: ");
+    dispatcher.discharge(id);
+}
+
+void loadPatients(PatientTree& patients) {
+    if (!patients.isEmpty()) {
+        string answer = readLine("This replaces the current patients and unsaved changes are lost. Continue? (y/n): ");
+        if (answer != "y" && answer != "Y") {
+            cout << "Load cancelled" << endl;
+            return;
+        }
     }
-    int choice = readNumber("Hospital number: ");
-    if (choice < 1 || choice > dispatcher.getHospitalCount()) {
-        cout << "Invalid hospital" << endl;
-        return;
-    }
-    dispatcher.discharge(choice - 1);
+    patients.load("patients.txt");
 }
 
 void emergencyMenu(Dispatcher& dispatcher, CityMap& city, PatientTree& patients) {
@@ -265,12 +269,12 @@ int main() {
         else if (choice == 2) emergencyMenu(dispatcher, city, patients);
         else if (choice == 3) mapMenu(city);
         else if (choice == 4) patients.save("patients.txt");
-        else if (choice == 5) patients.load("patients.txt");
+        else if (choice == 5) loadPatients(patients);
         else cout << "Invalid choice" << endl;
     }
 
-    string answer = readLine("Save patients before exit? (y/n): ");
-    if (answer == "y" || answer == "Y") patients.save("patients.txt");
+    string answer = readLine("Save patients before exit? (Y/n): ");
+    if (answer != "n" && answer != "N") patients.save("patients.txt");
     cout << "Goodbye" << endl;
     return 0;
 }
