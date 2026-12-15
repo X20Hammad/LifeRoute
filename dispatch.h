@@ -121,17 +121,204 @@ public:
     string name;
     int place;
     int freeBeds;
+    int totalBeds;
 
     Hospital() {
         this->place = 0;
         this->freeBeds = 0;
+        this->totalBeds = 0;
     }
 };
 
-class Dispatcher {
+class QueueNode {
 public:
-    void addRequest(Request r);
+    int patientId;
+    QueueNode* next;
+
+    QueueNode(int patientId) {
+        this->patientId = patientId;
+        this->next = NULL;
+    }
+};
+
+// first in, first out line of patients waiting for a hospital bed
+class BedQueue {
+private:
+    QueueNode* front;
+    QueueNode* back;
+    int count;
+
+public:
+    BedQueue() {
+        this->front = NULL;
+        this->back = NULL;
+        this->count = 0;
+    }
+
+    bool isEmpty() {
+        return this->count == 0;
+    }
+
+    int size() {
+        return this->count;
+    }
+
+    void enqueue(int patientId) {
+        QueueNode* n = new QueueNode(patientId);
+        if (this->back == NULL) this->front = n;
+        else this->back->next = n;
+        this->back = n;
+        this->count++;
+    }
+
+    int dequeue() {
+        QueueNode* n = this->front;
+        int patientId = n->patientId;
+        this->front = n->next;
+        if (this->front == NULL) this->back = NULL;
+        delete n;
+        this->count--;
+        return patientId;
+    }
+};
+
+const int MAX_AMBULANCES = 20;
+const int MAX_HOSPITALS = 10;
+
+class Dispatcher {
+private:
+    RequestHeap requests;
+    BedQueue bedQueue;
+    Ambulance ambulances[MAX_AMBULANCES];
+    Hospital hospitals[MAX_HOSPITALS];
+    int ambulanceCount;
+    int hospitalCount;
+    int nextOrder;
+
+public:
+    Dispatcher() {
+        this->ambulanceCount = 0;
+        this->hospitalCount = 0;
+        this->nextOrder = 1;
+    }
+
+    bool addAmbulance(int id, int place) {
+        if (this->ambulanceCount == MAX_AMBULANCES) {
+            cout << "Ambulance list is full" << endl;
+            return false;
+        }
+        for (int i = 0; i < this->ambulanceCount; i++) {
+            if (this->ambulances[i].id == id) {
+                cout << "Ambulance ID already exists" << endl;
+                return false;
+            }
+        }
+        this->ambulances[this->ambulanceCount].id = id;
+        this->ambulances[this->ambulanceCount].place = place;
+        this->ambulances[this->ambulanceCount].available = true;
+        this->ambulanceCount++;
+        return true;
+    }
+
+    bool addHospital(string name, int place, int beds) {
+        if (this->hospitalCount == MAX_HOSPITALS) {
+            cout << "Hospital list is full" << endl;
+            return false;
+        }
+        if (beds < 0) {
+            cout << "Beds cannot be negative" << endl;
+            return false;
+        }
+        this->hospitals[this->hospitalCount].name = name;
+        this->hospitals[this->hospitalCount].place = place;
+        this->hospitals[this->hospitalCount].freeBeds = beds;
+        this->hospitals[this->hospitalCount].totalBeds = beds;
+        this->hospitalCount++;
+        return true;
+    }
+
+    // severity must be 1 (most critical) to 5 (least critical)
+    bool addRequest(Request r) {
+        if (r.severity < 1 || r.severity > 5) {
+            cout << "Severity must be between 1 and 5" << endl;
+            return false;
+        }
+        r.order = this->nextOrder;
+        if (!this->requests.push(r)) return false;
+        this->nextOrder++;
+        return true;
+    }
+
+    // marks an ambulance as available again
+    void freeAmbulance(int id) {
+        for (int i = 0; i < this->ambulanceCount; i++) {
+            if (this->ambulances[i].id == id) {
+                this->ambulances[i].available = true;
+                return;
+            }
+        }
+        cout << "Ambulance not found" << endl;
+    }
+
+    bool hasFreeBed(int hospital) {
+        if (hospital < 0 || hospital >= this->hospitalCount) return false;
+        return this->hospitals[hospital].freeBeds > 0;
+    }
+
+    // gives the patient a bed, or puts them in the waiting queue if the hospital is full
+    // returns true if a bed was given
+    bool admit(int hospital, int patientId) {
+        if (hospital < 0 || hospital >= this->hospitalCount) {
+            cout << "Hospital not found" << endl;
+            return false;
+        }
+        if (this->hospitals[hospital].freeBeds > 0) {
+            this->hospitals[hospital].freeBeds--;
+            return true;
+        }
+        this->bedQueue.enqueue(patientId);
+        cout << "No free beds, patient " << patientId << " is waiting" << endl;
+        return false;
+    }
+
+    // a patient leaves, the first patient in the queue takes the bed
+    void discharge(int hospital) {
+        if (hospital < 0 || hospital >= this->hospitalCount) {
+            cout << "Hospital not found" << endl;
+            return;
+        }
+        if (!this->bedQueue.isEmpty()) {
+            int patientId = this->bedQueue.dequeue();
+            cout << "Patient " << patientId << " admitted to " << this->hospitals[hospital].name << endl;
+            return;
+        }
+        if (this->hospitals[hospital].freeBeds < this->hospitals[hospital].totalBeds) {
+            this->hospitals[hospital].freeBeds++;
+        }
+        else cout << "All beds are already free" << endl;
+    }
+
+    void showStatus(CityMap& map) {
+        cout << "Pending requests: " << this->requests.size() << endl;
+        if (!this->requests.isEmpty()) {
+            Request top = this->requests.peek();
+            cout << "Most urgent: patient " << top.patientId << ", severity " << top.severity << endl;
+        }
+
+        cout << "Ambulances:" << endl;
+        for (int i = 0; i < this->ambulanceCount; i++) {
+            cout << "  " << this->ambulances[i].id << " at " << map.placeName(this->ambulances[i].place);
+            if (this->ambulances[i].available) cout << " - available" << endl;
+            else cout << " - busy" << endl;
+        }
+
+        cout << "Hospitals:" << endl;
+        for (int i = 0; i < this->hospitalCount; i++) {
+            cout << "  " << this->hospitals[i].name << " - " << this->hospitals[i].freeBeds
+                 << " of " << this->hospitals[i].totalBeds << " beds free" << endl;
+        }
+        cout << "Patients waiting for a bed: " << this->bedQueue.size() << endl;
+    }
+
     void dispatchNext(CityMap& map, PatientTree& patients);
-    void freeAmbulance(int id);
-    void showStatus();
 };
