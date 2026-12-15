@@ -1,349 +1,528 @@
-// js/dispatch.js
-// Module 5: Emergency Min-Heap, Hospital Bed FIFO Queue (Linked List), & Dispatch Engine
+import { MAP_DATA } from "../data/map-data.js";
+import { cityMap } from "./routing.js";
+import { patientTree } from "./records.js";
 
-/**
- * Min-Heap Priority Queue for Emergency Triage
- * Orders by lowest severity number first (1 = Critical), breaking ties by earliest timestamp/sequence
- */
-class EmergencyMinHeap {
+const MAX_REQUESTS = 100;
+const MAX_AMBULANCES = 20;
+const MAX_HOSPITALS = 10;
+const MAX_ACTIVE = 100;
+
+export class RequestHeap {
   constructor() {
-    this.heap = [];
-    this.sequenceCounter = 0;
+    this.items = [];
   }
 
-  _compare(a, b) {
-    if (a.severity !== b.severity) {
-      return a.severity < b.severity;
-    }
-    return a.sequence < b.sequence;
+  _before(a, b) {
+    if (a.severity !== b.severity) return a.severity < b.severity;
+    return a.order < b.order;
   }
 
   _swap(i, j) {
-    const temp = this.heap[i];
-    this.heap[i] = this.heap[j];
-    this.heap[j] = temp;
+    const temp = this.items[i];
+    this.items[i] = this.items[j];
+    this.items[j] = temp;
   }
 
-  insert(request) {
-    const entry = {
-      id: request.id || `EMG-${Date.now().toString().slice(-4)}-${this.sequenceCounter + 1}`,
-      patientName: request.patientName,
-      locationId: Number(request.locationId),
-      severity: Number(request.severity),
-      timestamp: request.timestamp || new Date().toLocaleTimeString(),
-      sequence: ++this.sequenceCounter
-    };
-
-    this.heap.push(entry);
-    this._heapifyUp(this.heap.length - 1);
-    return entry;
-  }
-
-  _heapifyUp(index) {
-    let curr = index;
-    while (curr > 0) {
-      const parent = Math.floor((curr - 1) / 2);
-      if (this._compare(this.heap[curr], this.heap[parent])) {
-        this._swap(curr, parent);
-        curr = parent;
+  _moveUp(i) {
+    while (i > 0) {
+      const parent = Math.floor((i - 1) / 2);
+      if (this._before(this.items[i], this.items[parent])) {
+        this._swap(i, parent);
+        i = parent;
       } else {
         break;
       }
     }
   }
 
-  extractMin() {
-    if (this.heap.length === 0) return null;
-    if (this.heap.length === 1) return this.heap.pop();
-
-    const min = this.heap[0];
-    this.heap[0] = this.heap.pop();
-    this._heapifyDown(0);
-    return min;
-  }
-
-  _heapifyDown(index) {
-    let curr = index;
-    const len = this.heap.length;
-
+  _moveDown(i) {
     while (true) {
-      let smallest = curr;
-      const left = 2 * curr + 1;
-      const right = 2 * curr + 2;
+      const left = 2 * i + 1;
+      const right = 2 * i + 2;
+      let smallest = i;
 
-      if (left < len && this._compare(this.heap[left], this.heap[smallest])) {
+      if (left < this.items.length && this._before(this.items[left], this.items[smallest])) {
         smallest = left;
       }
-      if (right < len && this._compare(this.heap[right], this.heap[smallest])) {
+      if (right < this.items.length && this._before(this.items[right], this.items[smallest])) {
         smallest = right;
       }
+      if (smallest === i) break;
 
-      if (smallest !== curr) {
-        this._swap(curr, smallest);
-        curr = smallest;
-      } else {
-        break;
-      }
+      this._swap(i, smallest);
+      i = smallest;
     }
   }
 
-  peek() {
-    return this.heap.length > 0 ? this.heap[0] : null;
+  isEmpty() {
+    return this.items.length === 0;
+  }
+
+  isFull() {
+    return this.items.length >= MAX_REQUESTS;
   }
 
   size() {
-    return this.heap.length;
+    return this.items.length;
   }
 
-  /**
-   * Returns sorted view without mutating heap array
-   */
+  push(request) {
+    if (this.isFull()) return false;
+    this.items.push(request);
+    this._moveUp(this.items.length - 1);
+    return true;
+  }
+
+  contains(patientId) {
+    const target = Number(patientId);
+    return this.items.some((item) => item.patientId === target);
+  }
+
+  peek() {
+    return this.items.length > 0 ? this.items[0] : null;
+  }
+
+  pop() {
+    if (this.items.length === 0) return null;
+    const top = this.items[0];
+    const last = this.items.pop();
+    if (this.items.length > 0) {
+      this.items[0] = last;
+      this._moveDown(0);
+    }
+    return top;
+  }
+
   getSortedSnapshot() {
-    return [...this.heap].sort((a, b) =>
-      a.severity !== b.severity ? a.severity - b.severity : a.sequence - b.sequence
+    return [...this.items].sort((a, b) =>
+      a.severity !== b.severity ? a.severity - b.severity : a.order - b.order
     );
   }
 
   getDebugString() {
-    if (this.heap.length === 0) return "[] (Empty Min-Heap)";
-    return this.heap
+    if (this.items.length === 0) return "[] (Empty Min-Heap)";
+    return this.items
       .map(
-        (item, idx) =>
-          `[${idx}] Sev:${item.severity} | ${item.patientName} @ Node #${item.locationId} (Seq #${item.sequence})`
+        (r, idx) =>
+          `[${idx}] Sev:${r.severity} | Patient #${r.patientId} (${r.patientName}) @ ${r.placeName} | Order:${r.order}`
       )
       .join("\n");
   }
 }
 
-/**
- * Node for Linked-List FIFO Bed Waitlist Queue
- */
 class QueueNode {
-  constructor(patientEntry) {
-    this.data = patientEntry;
+  constructor(entry) {
+    this.entry = entry;
     this.next = null;
   }
 }
 
-/**
- * Hand-written Linked-List FIFO Queue for patients waiting for a hospital bed
- */
-class HospitalBedQueue {
+export class BedQueue {
   constructor() {
     this.front = null;
-    this.rear = null;
-    this.length = 0;
-  }
-
-  enqueue(entry) {
-    const newNode = new QueueNode(entry);
-    if (!this.rear) {
-      this.front = newNode;
-      this.rear = newNode;
-    } else {
-      this.rear.next = newNode;
-      this.rear = newNode;
-    }
-    this.length++;
-  }
-
-  dequeue() {
-    if (!this.front) return null;
-    const removed = this.front.data;
-    this.front = this.front.next;
-    if (!this.front) {
-      this.rear = null;
-    }
-    this.length--;
-    return removed;
+    this.back = null;
+    this.count = 0;
   }
 
   isEmpty() {
-    return this.front === null;
+    return this.count === 0;
+  }
+
+  size() {
+    return this.count;
+  }
+
+  enqueue(entry) {
+    const node = new QueueNode(entry);
+    if (this.back === null) {
+      this.front = node;
+    } else {
+      this.back.next = node;
+    }
+    this.back = node;
+    this.count++;
+  }
+
+  dequeue() {
+    if (this.front === null) return null;
+    const node = this.front;
+    this.front = node.next;
+    if (this.front === null) {
+      this.back = null;
+    }
+    this.count--;
+    return node.entry;
   }
 
   toArray() {
-    const items = [];
-    let curr = this.front;
-    while (curr) {
-      items.push(curr.data);
-      curr = curr.next;
+    const list = [];
+    for (let curr = this.front; curr !== null; curr = curr.next) {
+      list.push(curr.entry);
     }
-    return items;
+    return list;
+  }
+
+  getDebugString() {
+    if (this.count === 0) return "front -> NULL (Empty Queue)";
+    const chain = this.toArray().map(
+      (item) => `[#${item.patientId} ${item.patientName} | Sev:${item.severity} @ ${item.placeName}]`
+    );
+    return `front -> ${chain.join(" -> ")} -> NULL (rear)`;
   }
 }
 
-/**
- * Dispatch Controller coordinating Min-Heap, Ambulances, Hospitals, & Routing Graph
- */
-class EmergencyDispatchController {
-  constructor(routingGraph, initialAmbulances) {
-    this.graph = routingGraph;
-    this.emergencyHeap = new EmergencyMinHeap();
-    this.bedQueue = new HospitalBedQueue();
-    this.ambulances = JSON.parse(JSON.stringify(initialAmbulances));
-    this.lastDispatchResult = null;
+export class Dispatcher {
+  constructor(map = cityMap, patients = patientTree) {
+    this.map = map;
+    this.patients = patients;
+    this.requests = new RequestHeap();
+    this.bedQueue = new BedQueue();
+    this.ambulances = [];
+    this.hospitals = [];
+    this.activeRecords = []; // { patientId, patientName, hospitalIndex, ambulanceId, placeId, severity }
+    this.nextOrder = 1;
+
+    this._initFromMapData();
   }
 
-  logEmergency(patientName, locationId, severity) {
-    return this.emergencyHeap.insert({
-      patientName,
-      locationId: Number(locationId),
-      severity: Number(severity)
+  _initFromMapData() {
+    for (const amb of MAP_DATA.initialAmbulances) {
+      this.addAmbulance(amb.id, amb.locationId, amb.label);
+    }
+    for (const loc of this.map.locations) {
+      if (loc.type === "hospital") {
+        this.addHospital(loc.name, loc.id, loc.totalBeds);
+      }
+    }
+  }
+
+  _findActiveIndex(patientId) {
+    const target = Number(patientId);
+    return this.activeRecords.findIndex((rec) => rec.patientId === target);
+  }
+
+  addAmbulance(id, place, label = null) {
+    if (this.ambulances.length >= MAX_AMBULANCES) return false;
+    const numId = Number(id);
+    if (this.ambulances.some((a) => a.id === numId)) return false;
+
+    this.ambulances.push({
+      id: numId,
+      label: label || `AMB-${numId}`,
+      place: Number(place),
+      available: true,
+      assignedPatientId: null
     });
+    return true;
   }
 
-  getHospitals() {
-    return this.graph.locations.filter((loc) => loc.type === "hospital");
+  addHospital(name, place, beds) {
+    if (this.hospitals.length >= MAX_HOSPITALS || beds < 0) return false;
+    this.hospitals.push({
+      name,
+      place: Number(place),
+      freeBeds: Number(beds),
+      totalBeds: Number(beds)
+    });
+    return true;
   }
 
-  /**
-   * Release 1 bed at a hospital and immediately assign it to the next patient in the FIFO Bed Queue
-   */
-  freeHospitalBed(hospitalId) {
-    const hospital = this.graph.getLocationById(hospitalId);
-    if (!hospital || hospital.type !== "hospital") return null;
+  addRequest({ patientId, severity, place }) {
+    const pid = Number(patientId);
+    const sev = Number(severity);
+    const locId = Number(place);
 
-    if (hospital.freeBeds < hospital.totalBeds) {
-      hospital.freeBeds++;
+    const patient = this.patients.search(pid);
+    if (!patient) {
+      return { success: false, message: `Patient #${pid} not found in AVL Tree.` };
+    }
+    if (sev < 1 || sev > 5) {
+      return { success: false, message: "Severity must be between 1 and 5." };
+    }
+    if (this.map.placeName(locId) === "Unknown") {
+      return { success: false, message: "Invalid emergency location." };
+    }
+    if (this._findActiveIndex(pid) !== -1) {
+      return { success: false, message: `Patient #${pid} is already admitted or waiting for a bed.` };
+    }
+    if (this.requests.contains(pid)) {
+      return { success: false, message: `Patient #${pid} already has a pending request.` };
+    }
+    if (this.activeRecords.length + this.requests.size() >= MAX_ACTIVE) {
+      return { success: false, message: "Maximum active patient capacity reached." };
     }
 
-    // If someone is waiting in the FIFO queue, allocate this freed bed immediately
-    if (!this.bedQueue.isEmpty() && hospital.freeBeds > 0) {
-      const nextWaiting = this.bedQueue.dequeue();
-      hospital.freeBeds--;
-      return {
-        admittedFromQueue: true,
-        patient: nextWaiting,
-        hospital
-      };
+    const req = {
+      patientId: pid,
+      patientName: patient.name,
+      severity: sev,
+      place: locId,
+      placeName: this.map.placeName(locId),
+      order: this.nextOrder++,
+      timestamp: new Date().toLocaleTimeString()
+    };
+
+    if (!this.requests.push(req)) {
+      return { success: false, message: "Request queue is full." };
     }
 
     return {
-      admittedFromQueue: false,
-      hospital
+      success: true,
+      request: req,
+      message: `Queued emergency for #${pid} ${patient.name} (Severity ${sev}) at ${req.placeName}.`
     };
   }
 
-  /**
-   * Set all ambulances back to Available at their current locations
-   */
-  resetAmbulances() {
-    this.ambulances.forEach((amb) => {
-      amb.status = "Available";
-    });
+  freeAmbulance(id) {
+    const numId = Number(id);
+    const amb = this.ambulances.find((a) => a.id === numId);
+    if (!amb) {
+      return { success: false, message: `Ambulance #${numId} not found.` };
+    }
+    amb.available = true;
+    amb.assignedPatientId = null;
+    return {
+      success: true,
+      ambulance: amb,
+      message: `${amb.label} at ${this.map.placeName(amb.place)} is available again.`
+    };
   }
 
-  /**
-   * Pops highest-priority emergency, finds nearest available ambulance & nearest hospital with free bed
-   */
-  dispatchNext() {
-    if (this.emergencyHeap.size() === 0) {
-      return {
-        success: false,
-        message: "No pending emergencies in the Min-Heap."
-      };
+  _syncMapHospitalBeds(hospital) {
+    const loc = this.map.getLocationById(hospital.place);
+    if (loc && loc.type === "hospital") {
+      loc.freeBeds = hospital.freeBeds;
+    }
+  }
+
+  admit(hospitalIndex, patientId, context = {}) {
+    if (hospitalIndex < 0 || hospitalIndex >= this.hospitals.length) {
+      return { admitted: false, message: "Hospital not found." };
+    }
+    const pid = Number(patientId);
+    if (this._findActiveIndex(pid) !== -1 || this.activeRecords.length >= MAX_ACTIVE) {
+      return { admitted: false, message: `Patient #${pid} cannot be admitted again.` };
     }
 
-    const emergency = this.emergencyHeap.extractMin();
-    const emergencyLoc = this.graph.getLocationById(emergency.locationId);
+    const hosp = this.hospitals[hospitalIndex];
+    const patient = this.patients.search(pid);
+    const patientName = patient ? patient.name : context.patientName || `Patient #${pid}`;
 
-    // 1. Find nearest Available ambulance using Dijkstra
-    let bestAmbulance = null;
-    let bestAmbRoute = null;
-
-    for (const amb of this.ambulances) {
-      if (amb.status !== "Available") continue;
-      const route = this.graph.findShortestPath(amb.locationId, emergency.locationId);
-      if (route.found && (!bestAmbRoute || route.distanceKm < bestAmbRoute.distanceKm)) {
-        bestAmbulance = amb;
-        bestAmbRoute = route;
-      }
+    if (hosp.freeBeds > 0) {
+      hosp.freeBeds--;
+      this._syncMapHospitalBeds(hosp);
+      this.activeRecords.push({
+        patientId: pid,
+        patientName,
+        hospitalIndex,
+        ambulanceId: context.ambulanceId || null,
+        placeId: hosp.place,
+        severity: context.severity || 3
+      });
+      return { admitted: true, hospital: hosp };
     }
 
-    if (!bestAmbulance) {
-      // Put emergency back into heap if no ambulance is reachable/available
-      this.emergencyHeap.insert(emergency);
-      return {
-        success: false,
-        message: `Cannot dispatch for ${emergency.patientName}: No available ambulance can reach ${emergencyLoc ? emergencyLoc.name : "location"}.`
-      };
-    }
+    this.activeRecords.push({
+      patientId: pid,
+      patientName,
+      hospitalIndex: -1,
+      ambulanceId: context.ambulanceId || null,
+      placeId: context.placeId ?? hosp.place,
+      severity: context.severity || 3
+    });
 
-    // 2. Find nearest hospital with at least 1 free bed
-    const hospitals = this.getHospitals();
-    let bestHospital = null;
-    let bestHospRoute = null;
-
-    for (const hosp of hospitals) {
-      if (hosp.freeBeds <= 0) continue;
-      const route = this.graph.findShortestPath(emergency.locationId, hosp.id);
-      if (route.found && (!bestHospRoute || route.distanceKm < bestHospRoute.distanceKm)) {
-        bestHospital = hosp;
-        bestHospRoute = route;
-      }
-    }
-
-    // Update ambulance status & position
-    bestAmbulance.status = "En Route";
-
-    // Case A: Hospital with free bed found
-    if (bestHospital) {
-      bestHospital.freeBeds--;
-      bestAmbulance.locationId = bestHospital.id;
-
-      const totalDistance = Number((bestAmbRoute.distanceKm + bestHospRoute.distanceKm).toFixed(2));
-      const totalEta = bestAmbRoute.etaMinutes + bestHospRoute.etaMinutes;
-
-      this.lastDispatchResult = {
-        success: true,
-        queuedForBed: false,
-        emergency,
-        ambulance: bestAmbulance,
-        hospital: bestHospital,
-        pickupRoute: bestAmbRoute,
-        hospitalRoute: bestHospRoute,
-        combinedPath: [
-          ...bestAmbRoute.path,
-          ...bestHospRoute.path.slice(1)
-        ],
-        totalDistance,
-        totalEta,
-        message: `Dispatched ${bestAmbulance.id} to ${emergencyLoc.name} -> ${bestHospital.name} (${totalDistance} km, ~${totalEta} mins).`
-      };
-
-      return this.lastDispatchResult;
-    }
-
-    // Case B: All hospital beds full -> Enqueue patient into FIFO Bed Queue
-    bestAmbulance.locationId = emergency.locationId;
     this.bedQueue.enqueue({
-      patientName: emergency.patientName,
-      severity: emergency.severity,
-      locationName: emergencyLoc ? emergencyLoc.name : `Node ${emergency.locationId}`,
+      patientId: pid,
+      patientName,
+      severity: context.severity || 3,
+      placeId: context.placeId ?? hosp.place,
+      placeName: this.map.placeName(context.placeId ?? hosp.place),
+      ambulanceId: context.ambulanceId || null,
       enqueuedAt: new Date().toLocaleTimeString()
     });
 
-    this.lastDispatchResult = {
-      success: true,
-      queuedForBed: true,
-      emergency,
-      ambulance: bestAmbulance,
-      hospital: null,
-      pickupRoute: bestAmbRoute,
-      hospitalRoute: null,
-      combinedPath: bestAmbRoute.path,
-      totalDistance: bestAmbRoute.distanceKm,
-      totalEta: bestAmbRoute.etaMinutes,
-      message: `${bestAmbulance.id} reached ${emergencyLoc.name} (${bestAmbRoute.distanceKm} km), but all hospital beds are full. Patient added to Bed Waitlist Queue.`
-    };
+    return { admitted: false, hospital: hosp };
+  }
 
-    return this.lastDispatchResult;
+  dischargeByHospital(hospitalIndex) {
+    const idx = this.activeRecords.findIndex((rec) => rec.hospitalIndex === hospitalIndex);
+    if (idx === -1) {
+      const hosp = this.hospitals[hospitalIndex];
+      if (hosp && hosp.freeBeds < hosp.totalBeds) {
+        hosp.freeBeds++;
+        this._syncMapHospitalBeds(hosp);
+      }
+      return { success: false, message: "No active admitted patient to discharge at this hospital." };
+    }
+    return this.discharge(this.activeRecords[idx].patientId);
+  }
+
+  discharge(patientId) {
+    const pid = Number(patientId);
+    const index = this._findActiveIndex(pid);
+    if (index === -1) {
+      return { success: false, message: `Patient #${pid} is not admitted to any hospital.` };
+    }
+
+    const record = this.activeRecords[index];
+    const hospitalIndex = record.hospitalIndex;
+    if (hospitalIndex === -1) {
+      return { success: false, message: `Patient #${pid} is still waiting for a bed.` };
+    }
+
+    this.activeRecords.splice(index, 1);
+    const hosp = this.hospitals[hospitalIndex];
+
+    if (!this.bedQueue.isEmpty()) {
+      const waiting = this.bedQueue.dequeue();
+      const waitingIdx = this._findActiveIndex(waiting.patientId);
+      if (waitingIdx !== -1) {
+        this.activeRecords[waitingIdx].hospitalIndex = hospitalIndex;
+        this.activeRecords[waitingIdx].placeId = hosp.place;
+      }
+
+      const transferRoute = this.map.findRoute(waiting.placeId, hosp.place);
+      this.patients.logHistory(waiting.patientId, `Admitted from waitlist to ${hosp.name}`);
+
+      return {
+        success: true,
+        admittedFromQueue: true,
+        dischargedPatientId: pid,
+        admittedPatient: waiting,
+        hospital: hosp,
+        transferRoute,
+        message: `Discharged #${pid}; admitted #${waiting.patientId} (${waiting.patientName}) from waitlist to ${hosp.name}.`
+      };
+    }
+
+    if (hosp.freeBeds < hosp.totalBeds) {
+      hosp.freeBeds++;
+      this._syncMapHospitalBeds(hosp);
+    }
+
+    return {
+      success: true,
+      admittedFromQueue: false,
+      dischargedPatientId: pid,
+      hospital: hosp,
+      message: `Discharged #${pid}; 1 bed freed at ${hosp.name} (${hosp.freeBeds}/${hosp.totalBeds}).`
+    };
+  }
+
+  dispatchNext() {
+    if (this.requests.isEmpty()) {
+      return { success: false, message: "No pending requests in Min-Heap." };
+    }
+
+    const req = this.requests.peek();
+    if (this.map.placeName(req.place) === "Unknown") {
+      this.requests.pop();
+      return { success: false, message: `Request for #${req.patientId} discarded: invalid location.` };
+    }
+
+    const patient = this.patients.search(req.patientId);
+    if (!patient) {
+      this.requests.pop();
+      return { success: false, message: `Request for #${req.patientId} discarded: patient not found.` };
+    }
+
+    // 1. Nearest available ambulance (mirrors dispatch.h)
+    let bestAmbIndex = -1;
+    let toPatient = null;
+    for (let i = 0; i < this.ambulances.length; i++) {
+      if (!this.ambulances[i].available) continue;
+      const rt = this.map.findRoute(this.ambulances[i].place, req.place);
+      if (!rt.found) continue;
+      if (bestAmbIndex === -1 || rt.distanceKm < toPatient.distanceKm) {
+        bestAmbIndex = i;
+        toPatient = rt;
+      }
+    }
+
+    if (bestAmbIndex === -1) {
+      return {
+        success: false,
+        message: `No available ambulance can reach #${req.patientId} at ${this.map.placeName(req.place)}.`
+      };
+    }
+
+    // 2. Nearest hospital, prioritizing hospitals with free beds (mirrors dispatch.h)
+    let bestHospitalIndex = -1;
+    let bestHasBed = false;
+    let toHospital = null;
+    for (let i = 0; i < this.hospitals.length; i++) {
+      const rt = this.map.findRoute(req.place, this.hospitals[i].place);
+      if (!rt.found) continue;
+      const hasBed = this.hospitals[i].freeBeds > 0;
+
+      let better = false;
+      if (bestHospitalIndex === -1) better = true;
+      else if (hasBed && !bestHasBed) better = true;
+      else if (hasBed === bestHasBed && rt.distanceKm < toHospital.distanceKm) better = true;
+
+      if (better) {
+        bestHospitalIndex = i;
+        bestHasBed = hasBed;
+        toHospital = rt;
+      }
+    }
+
+    if (bestHospitalIndex === -1) {
+      return {
+        success: false,
+        message: `No hospital reachable from ${this.map.placeName(req.place)}.`
+      };
+    }
+
+    this.requests.pop();
+    const amb = this.ambulances[bestAmbIndex];
+    const hosp = this.hospitals[bestHospitalIndex];
+
+    amb.available = false;
+    amb.assignedPatientId = req.patientId;
+    amb.place = hosp.place;
+
+    const admission = this.admit(bestHospitalIndex, req.patientId, {
+      patientName: patient.name,
+      ambulanceId: amb.id,
+      placeId: req.place,
+      severity: req.severity
+    });
+
+    this.patients.logHistory(req.patientId, `Ambulance dispatched to ${hosp.name}`);
+
+    const combinedPath = [...toPatient.path, ...toHospital.path.slice(1)];
+    const totalDistance = toPatient.distanceKm + toHospital.distanceKm;
+    const totalEta = toPatient.etaMinutes + toHospital.etaMinutes;
+
+    return {
+      success: true,
+      gotBed: admission.admitted,
+      request: req,
+      patient,
+      ambulance: amb,
+      hospital: hosp,
+      toPatient,
+      toHospital,
+      combinedPath,
+      totalDistance,
+      totalEta,
+      message: admission.admitted
+        ? `${amb.label} dispatched for #${patient.id} ${patient.name} -> ${hosp.name} (${totalDistance} km, ~${totalEta} min). Bed reserved.`
+        : `${amb.label} transported #${patient.id} ${patient.name} (${totalDistance} km), but all beds are full — added to Bed Waitlist Queue.`
+    };
+  }
+
+  resetAll() {
+    this.requests = new RequestHeap();
+    this.bedQueue = new BedQueue();
+    this.ambulances = [];
+    this.hospitals = [];
+    this.activeRecords = [];
+    this.nextOrder = 1;
+    this._initFromMapData();
+    this.hospitals.forEach((h) => this._syncMapHospitalBeds(h));
   }
 }
 
-// Expose global instance for Module 6 (app.js)
-window.dispatchController = new EmergencyDispatchController(
-  window.routingGraph,
-  MAP_DATA.initialAmbulances
-);
+export const dispatcher = new Dispatcher(cityMap, patientTree);

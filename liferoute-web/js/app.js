@@ -1,20 +1,20 @@
-// js/app.js
-// Module 6: UI Integration, SVG Map Rendering, & Interactive State Binding
+import { cityMap } from "./routing.js";
+import { patientTree } from "./records.js";
+import { dispatcher } from "./dispatch.js";
 
 document.addEventListener("DOMContentLoaded", () => {
-  const records = window.recordsManager;
-  const graph = window.routingGraph;
-  const dispatch = window.dispatchController;
-
-  // DOM References
+  const tabAddPatient = document.getElementById("tab-add-patient");
+  const tabAddVisit = document.getElementById("tab-add-visit");
   const patientForm = document.getElementById("patient-form");
   const pIdInput = document.getElementById("p-id");
   const pAgeInput = document.getElementById("p-age");
   const pNameInput = document.getElementById("p-name");
   const pCondInput = document.getElementById("p-condition");
+  const btnPatientSubmit = document.getElementById("btn-patient-submit");
   const btnUndo = document.getElementById("btn-undo");
   const pSearchInput = document.getElementById("p-search");
   const btnSearch = document.getElementById("btn-search");
+  const btnClearSearch = document.getElementById("btn-clear-search");
   const patientTableBody = document.getElementById("patient-table-body");
 
   const routeFromSelect = document.getElementById("route-from");
@@ -28,7 +28,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const svgAmbulancesGroup = document.getElementById("map-ambulances");
 
   const emergencyForm = document.getElementById("emergency-form");
-  const ePatientInput = document.getElementById("e-patient");
+  const ePatientSelect = document.getElementById("e-patient-select");
   const eLocationSelect = document.getElementById("e-location");
   const eSeveritySelect = document.getElementById("e-severity");
   const btnDispatchNext = document.getElementById("btn-dispatch-next");
@@ -36,95 +36,145 @@ document.addEventListener("DOMContentLoaded", () => {
   const resourceStatus = document.getElementById("resource-status");
   const bedQueueList = document.getElementById("bed-queue-list");
 
+  const btnExportTxt = document.getElementById("btn-export-txt");
+  const fileImportTxt = document.getElementById("file-import-txt");
   const btnDemo = document.getElementById("btn-demo");
   const btnToggleDsa = document.getElementById("btn-toggle-dsa");
   const btnCloseDsa = document.getElementById("btn-close-drawer");
   const dsaDrawer = document.getElementById("dsa-drawer");
+
   const debugAvl = document.getElementById("debug-avl");
   const debugHeap = document.getElementById("debug-heap");
+  const debugQueue = document.getElementById("debug-queue");
   const debugHash = document.getElementById("debug-hash");
 
-  // Track active highlighted path on the SVG map
+  let patientMode = "add"; // "add" | "update"
   let highlightedPath = [];
-  let lastManualQuery = null; // { fromId, toId } if user ran Shortest Path manually
+  let lastManualQuery = null;
   let highlightedPatientId = null;
+  let activeAnimationTimer = null;
+  let animatedAmbulancePos = null; // { ambId, x, y }
 
-  // ---------------------------------------------------------
-  // 1. INITIALIZATION & DROPDOWN POPULATION
-  // ---------------------------------------------------------
+  function setBanner(html, tone = "info") {
+    routeSummaryBanner.className = "route-banner";
+    if (tone === "error") routeSummaryBanner.classList.add("banner-error");
+    else if (tone === "success") routeSummaryBanner.classList.add("banner-success");
+    routeSummaryBanner.innerHTML = html;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function setPatientMode(mode) {
+    patientMode = mode;
+    if (mode === "add") {
+      tabAddPatient.classList.add("active");
+      tabAddVisit.classList.remove("active");
+      pAgeInput.required = true;
+      pNameInput.required = true;
+      pNameInput.placeholder = "Full Name";
+      pAgeInput.placeholder = "Age";
+      pCondInput.placeholder = "Initial Medical History / Note";
+      btnPatientSubmit.textContent = "Insert Patient";
+    } else {
+      tabAddVisit.classList.add("active");
+      tabAddPatient.classList.remove("active");
+      pAgeInput.required = false;
+      pNameInput.required = false;
+      pNameInput.placeholder = "New Name (optional)";
+      pAgeInput.placeholder = "New Age (optional)";
+      pCondInput.placeholder = "Visit / Follow-up History Note";
+      btnPatientSubmit.textContent = "Save Update / Note";
+    }
+  }
+
   function populateLocationDropdowns() {
     const selects = [routeFromSelect, routeToSelect, eLocationSelect];
     selects.forEach((sel) => {
       sel.innerHTML = "";
-      graph.locations.forEach((loc) => {
+      cityMap.locations.forEach((loc) => {
         const opt = document.createElement("option");
         opt.value = loc.id;
-        opt.textContent = loc.name;
+        opt.textContent = `${loc.id}. ${loc.name}`;
         sel.appendChild(opt);
       });
     });
 
-    // Sensible defaults: Air University (0) -> PIMS Hospital (4)
+    // Defaults: F-6 (0) -> PIMS Hospital (20)
     routeFromSelect.value = "0";
-    routeToSelect.value = "4";
-    eLocationSelect.value = "0";
+    routeToSelect.value = "20";
+    eLocationSelect.value = "8";
   }
 
-  // ---------------------------------------------------------
-  // 2. PATIENT RECORDS (AVL TREE + UNDO STACK) RENDERING
-  // ---------------------------------------------------------
+  function syncEmergencyPatientDropdown() {
+    const previousSelection = ePatientSelect.value;
+    const allPatients = patientTree.getAllPatients();
+    ePatientSelect.innerHTML = `<option value="">-- Select Registered Patient --</option>`;
+
+    allPatients.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = `#${p.id} — ${p.name} (${p.age}y)`;
+      ePatientSelect.appendChild(opt);
+    });
+
+    if (previousSelection && allPatients.some((p) => String(p.id) === previousSelection)) {
+      ePatientSelect.value = previousSelection;
+    }
+  }
+
   function renderPatients() {
-    const allPatients = records.getAllPatients();
+    const allPatients = patientTree.getAllPatients();
     patientTableBody.innerHTML = "";
 
     if (allPatients.length === 0) {
-      patientTableBody.innerHTML = `<tr><td colspan="4" style="color: #94a3b8; text-align: center; padding: 1rem;">No patient records in AVL tree.</td></tr>`;
+      patientTableBody.innerHTML = `<tr><td colspan="4" class="empty-cell">No patients in AVL Tree.</td></tr>`;
+      syncEmergencyPatientDropdown();
       return;
     }
 
     allPatients.forEach((p) => {
       const tr = document.createElement("tr");
       if (highlightedPatientId === p.id) {
-        tr.style.backgroundColor = "rgba(59, 130, 246, 0.25)";
+        tr.className = "row-highlight";
       }
 
-      const historyTooltip = p.visitHistory
-        .map((v, i) => `${i + 1}. ${v.condition} (${v.timestamp})`)
-        .join(" | ");
-
+      const historyText = p.history || "none";
       tr.innerHTML = `
         <td><strong>#${p.id}</strong></td>
-        <td title="Age: ${p.age} | Balance Factor: ${p.balanceFactor}">${escapeHtml(p.name)} <small style="color:#94a3b8;">(${p.age}y)</small></td>
-        <td title="Visit History: ${escapeHtml(historyTooltip)}">${escapeHtml(p.condition)}</td>
-        <td style="text-align:right;">
-          <button class="btn btn-danger" data-delete-id="${p.id}" style="padding: 0.2rem 0.45rem; font-size: 0.72rem;" title="Delete from AVL Tree">✕</button>
+        <td title="Height: ${p.height} | Balance: ${p.balanceFactor}">${escapeHtml(p.name)} <span class="text-muted text-xs">(${p.age}y)</span></td>
+        <td class="text-xs" title="${escapeHtml(historyText)}">${escapeHtml(historyText)}</td>
+        <td class="text-right">
+          <button type="button" class="btn btn-danger btn-xs" data-delete-id="${p.id}" title="Delete from AVL Tree">✕</button>
         </td>
       `;
       patientTableBody.appendChild(tr);
     });
 
-    // Bind row delete buttons
     patientTableBody.querySelectorAll("[data-delete-id]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const id = Number(btn.getAttribute("data-delete-id"));
-        records.deletePatient(id);
+        const res = patientTree.remove(id);
         if (highlightedPatientId === id) highlightedPatientId = null;
+        setBanner(escapeHtml(res.message), res.success ? "info" : "error");
         refreshAllUI();
       });
     });
+
+    syncEmergencyPatientDropdown();
   }
 
-  // ---------------------------------------------------------
-  // 3. ISLAMABAD ROUTING MAP (SVG GRAPH RENDERING)
-  // ---------------------------------------------------------
   function isEdgeInHighlightedPath(u, v) {
     if (!highlightedPath || highlightedPath.length < 2) return false;
     for (let i = 0; i < highlightedPath.length - 1; i++) {
       const a = highlightedPath[i];
       const b = highlightedPath[i + 1];
-      if ((a === u && b === v) || (a === v && b === u)) {
-        return true;
-      }
+      if ((a === u && b === v) || (a === v && b === u)) return true;
     }
     return false;
   }
@@ -135,11 +185,13 @@ document.addEventListener("DOMContentLoaded", () => {
     svgAmbulancesGroup.innerHTML = "";
 
     const svgNS = "http://www.w3.org/2000/svg";
+    const fromId = Number(routeFromSelect.value);
+    const toId = Number(routeToSelect.value);
 
-    // Draw Road Edges
-    graph.roads.forEach((road) => {
-      const fromLoc = graph.getLocationById(road.from);
-      const toLoc = graph.getLocationById(road.to);
+    // 1. Render Edges
+    cityMap.roads.forEach((road) => {
+      const fromLoc = cityMap.getLocationById(road.from);
+      const toLoc = cityMap.getLocationById(road.to);
       if (!fromLoc || !toLoc) return;
 
       const line = document.createElementNS(svgNS, "line");
@@ -149,238 +201,280 @@ document.addEventListener("DOMContentLoaded", () => {
       line.setAttribute("y2", toLoc.y);
 
       let cls = "road-edge";
-      if (road.isBlocked) {
-        cls += " blocked";
-      } else if (isEdgeInHighlightedPath(road.from, road.to)) {
-        cls += " active-route";
-      }
+      if (road.isBlocked) cls += " blocked";
+      else if (isEdgeInHighlightedPath(road.from, road.to)) cls += " active-route";
       line.setAttribute("class", cls);
 
-      // Click edge to block/unblock road dynamically
       line.addEventListener("click", () => {
-        const updatedRoad = graph.toggleRoadBlock(road.from, road.to);
-        handleRoadblockChange(updatedRoad, fromLoc, toLoc);
+        const updated = cityMap.toggleRoadBlock(road.from, road.to);
+        handleRoadblockChange(updated, fromLoc, toLoc);
       });
 
       const title = document.createElementNS(svgNS, "title");
-      title.textContent = `${fromLoc.name} ↔ ${toLoc.name} (${road.distance} km) — Click to ${road.isBlocked ? "Unblock" : "Block"} road`;
+      title.textContent = `${fromLoc.name} ↔ ${toLoc.name} (${road.distance} km) — Click to ${road.isBlocked ? "Unblock" : "Block"}`;
       line.appendChild(title);
-
       svgEdgesGroup.appendChild(line);
 
-      // Distance Label at Midpoint
       const midX = (fromLoc.x + toLoc.x) / 2;
-      const midY = (fromLoc.y + toLoc.y) / 2 - 5;
+      const midY = (fromLoc.y + toLoc.y) / 2 - 4;
       const label = document.createElementNS(svgNS, "text");
       label.setAttribute("x", midX);
       label.setAttribute("y", midY);
       label.setAttribute("text-anchor", "middle");
-      label.setAttribute("class", "road-label");
+      label.setAttribute("class", road.isBlocked ? "road-label blocked-text" : "road-label");
       label.textContent = road.isBlocked ? "BLOCKED" : `${road.distance}k`;
-      if (road.isBlocked) {
-        label.setAttribute("fill", "#ef4444");
-        label.setAttribute("font-weight", "bold");
-      }
       svgEdgesGroup.appendChild(label);
     });
 
-    // Draw Location Nodes
-    graph.locations.forEach((loc) => {
+    // 2. Render Nodes
+    cityMap.locations.forEach((loc) => {
       const g = document.createElementNS(svgNS, "g");
+      g.setAttribute("class", "node-group");
 
       const circle = document.createElementNS(svgNS, "circle");
       circle.setAttribute("cx", loc.x);
       circle.setAttribute("cy", loc.y);
-      circle.setAttribute("r", loc.type === "hospital" ? "11" : "8");
-      circle.setAttribute(
-        "class",
-        `node-circle ${loc.type === "hospital" ? "hospital" : "sector"}`
-      );
+      circle.setAttribute("r", loc.type === "hospital" ? "10" : "7.5");
 
-      // Highlight start/end nodes if active path exists
-      if (highlightedPath.length > 0 && (highlightedPath[0] === loc.id || highlightedPath[highlightedPath.length - 1] === loc.id)) {
-        circle.setAttribute("stroke", "#10b981");
-        circle.setAttribute("stroke-width", "3.5");
-      }
+      let circleClass = `node-circle ${loc.type === "hospital" ? "hospital" : "sector"}`;
+      if (loc.id === fromId) circleClass += " endpoint-from";
+      if (loc.id === toId) circleClass += " endpoint-to";
+      circle.setAttribute("class", circleClass);
 
-      circle.addEventListener("click", () => {
-        routeToSelect.value = String(loc.id);
-        eLocationSelect.value = String(loc.id);
+      // Click = Set Destination (To) & Emergency Place | Shift+Click = Set Origin (From)
+      g.addEventListener("click", (e) => {
+        if (e.shiftKey) {
+          routeFromSelect.value = String(loc.id);
+          setBanner(`Origin set to <strong>${escapeHtml(loc.name)}</strong>.`);
+        } else {
+          routeToSelect.value = String(loc.id);
+          eLocationSelect.value = String(loc.id);
+          setBanner(`Destination &amp; Emergency location set to <strong>${escapeHtml(loc.name)}</strong>.`);
+        }
+        renderMap();
       });
 
       const title = document.createElementNS(svgNS, "title");
       title.textContent =
         loc.type === "hospital"
-          ? `${loc.name} — Free Beds: ${loc.freeBeds}/${loc.totalBeds} (Click to select destination)`
-          : `${loc.name} (Click to select destination)`;
-      circle.appendChild(title);
+          ? `${loc.name} (Beds: ${loc.freeBeds}/${loc.totalBeds}) — Click: To | Shift+Click: From`
+          : `${loc.name} — Click: To | Shift+Click: From`;
+      g.appendChild(title);
 
       const text = document.createElementNS(svgNS, "text");
       text.setAttribute("x", loc.x);
-      text.setAttribute("y", loc.y + (loc.type === "hospital" ? 23 : 20));
+      text.setAttribute("y", loc.y + (loc.type === "hospital" ? 21 : 18));
       text.setAttribute("text-anchor", "middle");
       text.setAttribute("class", "node-label");
       text.textContent =
         loc.type === "hospital"
-          ? `${loc.name.split(" (")[0]} [${loc.freeBeds}/${loc.totalBeds}]`
-          : loc.name.split(" (")[0];
+          ? `${loc.name.replace(" Hospital", "")} [${loc.freeBeds}/${loc.totalBeds}]`
+          : loc.name;
 
       g.appendChild(circle);
       g.appendChild(text);
       svgNodesGroup.appendChild(g);
     });
 
-    // Draw Ambulance Markers
-    dispatch.ambulances.forEach((amb, idx) => {
-      const loc = graph.getLocationById(amb.locationId);
+    // 3. Render Ambulances (supports step-by-step path animation)
+    dispatcher.ambulances.forEach((amb, idx) => {
+      const loc = cityMap.getLocationById(amb.place);
       if (!loc) return;
 
-      // Slight offset if multiple ambulances share a location
-      const offsetX = (idx % 2 === 0 ? -1 : 1) * 14;
-      const offsetY = -14;
+      let drawX = loc.x + (idx % 2 === 0 ? -16 : 16);
+      let drawY = loc.y - 14;
+
+      if (animatedAmbulancePos && animatedAmbulancePos.ambId === amb.id) {
+        drawX = animatedAmbulancePos.x;
+        drawY = animatedAmbulancePos.y - 14;
+      }
 
       const badge = document.createElementNS(svgNS, "rect");
-      badge.setAttribute("x", loc.x + offsetX - 20);
-      badge.setAttribute("y", loc.y + offsetY - 9);
-      badge.setAttribute("width", "40");
-      badge.setAttribute("height", "15");
+      badge.setAttribute("x", drawX - 21);
+      badge.setAttribute("y", drawY - 9);
+      badge.setAttribute("width", "42");
+      badge.setAttribute("height", "14");
       badge.setAttribute("rx", "4");
-      badge.setAttribute("fill", amb.status === "Available" ? "#10b981" : "#f59e0b");
-      badge.setAttribute("stroke", "#0b1120");
-      badge.setAttribute("stroke-width", "1");
+      badge.setAttribute("class", `amb-badge ${amb.available ? "avail" : "busy"}`);
 
       const label = document.createElementNS(svgNS, "text");
-      label.setAttribute("x", loc.x + offsetX);
-      label.setAttribute("y", loc.y + offsetY + 2);
+      label.setAttribute("x", drawX);
+      label.setAttribute("y", drawY + 1.5);
       label.setAttribute("text-anchor", "middle");
-      label.setAttribute("font-size", "8.5");
-      label.setAttribute("font-weight", "bold");
-      label.setAttribute("fill", "#061018");
-      label.textContent = amb.id;
+      label.setAttribute("class", "amb-text");
+      label.textContent = amb.label;
 
       svgAmbulancesGroup.appendChild(badge);
       svgAmbulancesGroup.appendChild(label);
     });
   }
 
+  function animateAmbulanceAlongPath(ambId, nodePath, onComplete) {
+    if (activeAnimationTimer) {
+      clearInterval(activeAnimationTimer);
+      activeAnimationTimer = null;
+    }
+
+    if (!nodePath || nodePath.length < 2) {
+      animatedAmbulancePos = null;
+      if (onComplete) onComplete();
+      return;
+    }
+
+    let stepIndex = 0;
+    const startLoc = cityMap.getLocationById(nodePath[0]);
+    if (startLoc) {
+      animatedAmbulancePos = { ambId, x: startLoc.x, y: startLoc.y };
+      renderMap();
+    }
+
+    activeAnimationTimer = setInterval(() => {
+      stepIndex++;
+      if (stepIndex >= nodePath.length) {
+        clearInterval(activeAnimationTimer);
+        activeAnimationTimer = null;
+        animatedAmbulancePos = null;
+        if (onComplete) onComplete();
+        return;
+      }
+
+      const nextLoc = cityMap.getLocationById(nodePath[stepIndex]);
+      if (nextLoc) {
+        animatedAmbulancePos = { ambId, x: nextLoc.x, y: nextLoc.y };
+        renderMap();
+      }
+    }, 350);
+  }
+
   function handleRoadblockChange(road, fromLoc, toLoc) {
     const statusText = road.isBlocked ? "BLOCKED" : "UNBLOCKED";
 
-    // Automatically recalculate active manual route if one was queried
     if (lastManualQuery) {
-      const result = graph.findShortestPath(lastManualQuery.fromId, lastManualQuery.toId);
+      const result = cityMap.findRoute(lastManualQuery.fromId, lastManualQuery.toId);
       if (result.found) {
         highlightedPath = result.path;
-        routeSummaryBanner.innerHTML = `Road <strong>${fromLoc.name} ↔ ${toLoc.name}</strong> ${statusText}. Recalculated Path: <strong>${result.pathNames.join(" → ")}</strong> (${result.distanceKm} km, ~${result.etaMinutes} mins).`;
+        setBanner(
+          `Road <strong>${escapeHtml(fromLoc.name)} ↔ ${escapeHtml(toLoc.name)}</strong> ${statusText}. Recalculated: <strong>${result.pathNames.join(" → ")}</strong> (${result.distanceKm} km, ~${result.etaMinutes} min).`
+        );
       } else {
         highlightedPath = [];
-        routeSummaryBanner.innerHTML = `Road <strong>${fromLoc.name} ↔ ${toLoc.name}</strong> ${statusText}. <span style="color:#fca5a5;">No valid route exists between selected locations!</span>`;
+        setBanner(
+          `Road <strong>${escapeHtml(fromLoc.name)} ↔ ${escapeHtml(toLoc.name)}</strong> ${statusText}. No valid path remains between selected nodes!`,
+          "error"
+        );
       }
     } else {
-      routeSummaryBanner.innerHTML = `Road <strong>${fromLoc.name} ↔ ${toLoc.name}</strong> is now <strong>${statusText}</strong>. Dijkstra will automatically route around blocked roads.`;
+      setBanner(
+        `Road <strong>${escapeHtml(fromLoc.name)} ↔ ${escapeHtml(toLoc.name)}</strong> is now <strong>${statusText}</strong>.`
+      );
     }
 
     refreshAllUI();
   }
 
-  // ---------------------------------------------------------
-  // 4. EMERGENCY DISPATCH (MIN-HEAP + RESOURCES + BED QUEUE)
-  // ---------------------------------------------------------
   function renderDispatchPanel() {
-    // A. Render Min-Heap Priority Queue
-    const sortedEmergencies = dispatch.emergencyHeap.getSortedSnapshot();
+    // 1. Min-Heap Requests
+    const sorted = dispatcher.requests.getSortedSnapshot();
     heapList.innerHTML = "";
 
-    if (sortedEmergencies.length === 0) {
-      heapList.innerHTML = `<div class="pill-item" style="color:#94a3b8; border-left-color:#334155;">No pending emergencies</div>`;
+    if (sorted.length === 0) {
+      heapList.innerHTML = `<div class="pill-item empty-pill">No pending emergency requests</div>`;
     } else {
-      sortedEmergencies.forEach((emg, idx) => {
-        const loc = graph.getLocationById(emg.locationId);
+      sorted.forEach((req, idx) => {
         const div = document.createElement("div");
-        div.className = `pill-item sev-${emg.severity}`;
+        div.className = `pill-item sev-${req.severity}`;
         div.innerHTML = `
-          <span><strong>#${idx + 1} [Sev ${emg.severity}]</strong> ${escapeHtml(emg.patientName)} <small style="color:#94a3b8;">@ ${loc ? loc.name.split(" (")[0] : emg.locationId}</small></span>
-          <span style="color:#94a3b8; font-size:0.72rem;">${emg.timestamp}</span>
+          <span><strong>#${idx + 1} [Sev ${req.severity}]</strong> #${req.patientId} ${escapeHtml(req.patientName)} <span class="text-muted text-xs">@ ${escapeHtml(req.placeName)}</span></span>
+          <span class="text-muted text-xs">${req.timestamp}</span>
         `;
         heapList.appendChild(div);
       });
     }
 
-    // B. Render Ambulances & Hospital Bed Cards
+    // 2. Ambulances & Hospitals
     resourceStatus.innerHTML = "";
 
-    dispatch.ambulances.forEach((amb) => {
-      const loc = graph.getLocationById(amb.locationId);
+    dispatcher.ambulances.forEach((amb) => {
       const card = document.createElement("div");
       card.className = "resource-card";
-      const isAvail = amb.status === "Available";
       card.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <strong>${amb.id}</strong>
-          <span style="color:${isAvail ? "#10b981" : "#f59e0b"}; font-size:0.7rem;">● ${amb.status}</span>
+        <div class="card-row">
+          <strong>${escapeHtml(amb.label)}</strong>
+          <span class="${amb.available ? "text-success" : "text-warning"} text-xs">● ${amb.available ? "Available" : "Busy"}</span>
         </div>
-        <div style="color:#94a3b8; font-size:0.72rem; margin-top:2px;">@ ${loc ? loc.name.split(" (")[0] : "Unknown"}</div>
+        <div class="card-row">
+          <span class="text-muted text-xs">@ ${escapeHtml(cityMap.placeName(amb.place))}</span>
+          ${
+            !amb.available
+              ? `<button type="button" class="btn btn-secondary btn-xs" data-free-amb="${amb.id}" title="Mark ambulance returned">Return</button>`
+              : ""
+          }
+        </div>
       `;
       resourceStatus.appendChild(card);
     });
 
-    dispatch.getHospitals().forEach((hosp) => {
+    dispatcher.hospitals.forEach((hosp, hospIdx) => {
       const card = document.createElement("div");
-      card.className = "resource-card";
-      card.style.borderColor = "#0e7490";
+      card.className = "resource-card hospital-card";
       card.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <strong style="color:#22d3ee;">${hosp.name.split(" (")[0]}</strong>
+        <div class="card-row">
+          <strong class="text-hospital">${escapeHtml(hosp.name.replace(" Hospital", ""))}</strong>
           <span>Beds: <strong>${hosp.freeBeds}/${hosp.totalBeds}</strong></span>
         </div>
-        <div style="margin-top:4px; display:flex; justify-content:space-between; align-items:center;">
-          <small style="color:#94a3b8;">${hosp.freeBeds === 0 ? "FULL" : "Open"}</small>
-          <button class="btn btn-secondary" data-free-bed="${hosp.id}" style="padding:0.15rem 0.4rem; font-size:0.68rem;" title="Discharge patient & free 1 bed">+ Free Bed</button>
+        <div class="card-row">
+          <span class="text-muted text-xs">${hosp.freeBeds === 0 ? "FULL" : "Open"}</span>
+          <button type="button" class="btn btn-secondary btn-xs" data-discharge-hosp="${hospIdx}" title="Discharge 1 patient &amp; free bed">Discharge</button>
         </div>
       `;
       resourceStatus.appendChild(card);
     });
 
-    // Bind "+ Free Bed" buttons
-    resourceStatus.querySelectorAll("[data-free-bed]").forEach((btn) => {
+    resourceStatus.querySelectorAll("[data-free-amb]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const hospId = Number(btn.getAttribute("data-free-bed"));
-        const res = dispatch.freeHospitalBed(hospId);
-        if (res && res.admittedFromQueue) {
-          routeSummaryBanner.innerHTML = `Bed freed at <strong>${res.hospital.name}</strong> → Automatically admitted <strong>${res.patient.patientName}</strong> from FIFO Waitlist Queue!`;
-        } else if (res) {
-          routeSummaryBanner.innerHTML = `1 bed discharged at <strong>${res.hospital.name}</strong> (${res.hospital.freeBeds}/${res.hospital.totalBeds} available).`;
-        }
+        const ambId = Number(btn.getAttribute("data-free-amb"));
+        const res = dispatcher.freeAmbulance(ambId);
+        setBanner(escapeHtml(res.message), res.success ? "success" : "error");
         refreshAllUI();
       });
     });
 
-    // C. Render Hospital Bed FIFO Waitlist Queue
-    const waitingPatients = dispatch.bedQueue.toArray();
+    resourceStatus.querySelectorAll("[data-discharge-hosp]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const hospIdx = Number(btn.getAttribute("data-discharge-hosp"));
+        const res = dispatcher.dischargeByHospital(hospIdx);
+        if (res.admittedFromQueue && res.transferRoute && res.transferRoute.found) {
+          highlightedPath = res.transferRoute.path;
+        }
+        setBanner(escapeHtml(res.message), res.success ? "success" : "info");
+        refreshAllUI();
+      });
+    });
+
+    // 3. Bed FIFO Queue
+    const waiting = dispatcher.bedQueue.toArray();
     bedQueueList.innerHTML = "";
 
-    if (waitingPatients.length === 0) {
-      bedQueueList.innerHTML = `<div class="pill-item" style="color:#94a3b8; border-left-color:#334155;">Waitlist queue empty</div>`;
+    if (waiting.length === 0) {
+      bedQueueList.innerHTML = `<div class="pill-item empty-pill">Waitlist queue empty</div>`;
     } else {
-      waitingPatients.forEach((wp, idx) => {
+      waiting.forEach((item, idx) => {
         const div = document.createElement("div");
-        div.className = `pill-item sev-${wp.severity}`;
+        div.className = `pill-item sev-${item.severity}`;
         div.innerHTML = `
-          <span><strong>Queue #${idx + 1}:</strong> ${escapeHtml(wp.patientName)} (Sev ${wp.severity})</span>
-          <span style="color:#94a3b8; font-size:0.72rem;">${wp.enqueuedAt}</span>
+          <span><strong>Queue #${idx + 1}:</strong> #${item.patientId} ${escapeHtml(item.patientName)} <span class="text-muted text-xs">(Sev ${item.severity} @ ${escapeHtml(item.placeName)})</span></span>
+          <span class="text-muted text-xs">${item.enqueuedAt}</span>
         `;
         bedQueueList.appendChild(div);
       });
     }
   }
 
-  // ---------------------------------------------------------
-  // 5. LIVE DSA INTERNAL STATE INSPECTOR DRAWER
-  // ---------------------------------------------------------
   function renderDsaInternals() {
-    debugAvl.textContent = records.tree.getDebugString();
-    debugHeap.textContent = dispatch.emergencyHeap.getDebugString();
-    debugHash.textContent = graph.placeLookup.getDebugString();
+    debugAvl.textContent = patientTree.getDebugString();
+    debugHeap.textContent = dispatcher.requests.getDebugString();
+    debugQueue.textContent = dispatcher.bedQueue.getDebugString();
+    debugHash.textContent = cityMap.table.getDebugString();
   }
 
   function refreshAllUI() {
@@ -390,28 +484,36 @@ document.addEventListener("DOMContentLoaded", () => {
     renderDsaInternals();
   }
 
-  // ---------------------------------------------------------
-  // 6. EVENT LISTENERS
-  // ---------------------------------------------------------
+  // Event Listeners
+  tabAddPatient.addEventListener("click", () => setPatientMode("add"));
+  tabAddVisit.addEventListener("click", () => setPatientMode("update"));
+
   patientForm.addEventListener("submit", (e) => {
     e.preventDefault();
     const id = Number(pIdInput.value);
-    const age = Number(pAgeInput.value);
+    const age = pAgeInput.value !== "" ? Number(pAgeInput.value) : "";
     const name = pNameInput.value.trim();
-    const condition = pCondInput.value.trim();
+    const note = pCondInput.value.trim();
 
-    if (!id || !name || !condition) return;
+    let res;
+    if (patientMode === "add") {
+      res = patientTree.insert({ id, name, age, history: note });
+    } else {
+      res = patientTree.updateAndAddVisit(id, { name, age, note });
+    }
 
-    records.addOrUpdatePatient({ id, age, name, condition });
-    highlightedPatientId = id;
-    patientForm.reset();
-    refreshAllUI();
+    setBanner(escapeHtml(res.message), res.success ? "success" : "error");
+    if (res.success) {
+      highlightedPatientId = id;
+      patientForm.reset();
+      refreshAllUI();
+    }
   });
 
   btnUndo.addEventListener("click", () => {
-    const res = records.undoLastAction();
+    const res = patientTree.undo();
     highlightedPatientId = null;
-    routeSummaryBanner.textContent = res.message;
+    setBanner(escapeHtml(res.message), res.success ? "info" : "error");
     refreshAllUI();
   });
 
@@ -422,14 +524,24 @@ document.addEventListener("DOMContentLoaded", () => {
       renderPatients();
       return;
     }
-    const found = records.searchPatient(queryId);
+
+    const found = patientTree.search(queryId);
     if (found) {
       highlightedPatientId = found.id;
-      routeSummaryBanner.innerHTML = `AVL Search O(log n): Found <strong>#${found.id} ${escapeHtml(found.name)}</strong> (${found.age}y) — Condition: <em>${escapeHtml(found.condition)}</em> (Node Height: ${found.height}, Balance Factor: ${found.balanceFactor}).`;
+      setBanner(
+        `AVL Search O(log n): Found <strong>#${found.id} ${escapeHtml(found.name)}</strong> (${found.age}y) — History: <em>${escapeHtml(found.history || "none")}</em>.`,
+        "success"
+      );
     } else {
       highlightedPatientId = null;
-      routeSummaryBanner.textContent = `AVL Search O(log n): Patient ID #${queryId} not found.`;
+      setBanner(`AVL Search O(log n): Patient ID #${queryId} not found.`, "error");
     }
+    renderPatients();
+  });
+
+  btnClearSearch.addEventListener("click", () => {
+    pSearchInput.value = "";
+    highlightedPatientId = null;
     renderPatients();
   });
 
@@ -438,104 +550,144 @@ document.addEventListener("DOMContentLoaded", () => {
     const toId = Number(routeToSelect.value);
     lastManualQuery = { fromId, toId };
 
-    const result = graph.findShortestPath(fromId, toId);
+    const result = cityMap.findRoute(fromId, toId);
     if (result.found) {
       highlightedPath = result.path;
-      routeSummaryBanner.innerHTML = `Shortest Path: <strong>${result.pathNames.join(" → ")}</strong> | Distance: <strong>${result.distanceKm} km</strong> | ETA (40 km/h): <strong>~${result.etaMinutes} mins</strong>.`;
+      setBanner(
+        `Shortest Path: <strong>${result.pathNames.join(" → ")}</strong> | Distance: <strong>${result.distanceKm} km</strong> | ETA: <strong>~${result.etaMinutes} min</strong>.`,
+        "success"
+      );
     } else {
       highlightedPath = [];
-      routeSummaryBanner.innerHTML = `<span style="color:#fca5a5;">No route available — all connecting roads are currently blocked!</span>`;
+      setBanner("No route found — all connecting roads are currently blocked.", "error");
     }
     renderMap();
   });
 
   btnResetRoads.addEventListener("click", () => {
-    graph.resetAllRoadblocks();
-    dispatch.resetAmbulances();
+    cityMap.resetAllRoadblocks();
     if (lastManualQuery) {
-      const res = graph.findShortestPath(lastManualQuery.fromId, lastManualQuery.toId);
+      const res = cityMap.findRoute(lastManualQuery.fromId, lastManualQuery.toId);
       highlightedPath = res.found ? res.path : [];
     }
-    routeSummaryBanner.textContent = "All roadblocks cleared and ambulance fleet reset to Available.";
+    setBanner("All roadblocks cleared on Islamabad map.");
     refreshAllUI();
   });
 
   emergencyForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    const patientName = ePatientInput.value.trim();
-    const locationId = Number(eLocationSelect.value);
+    const patientId = Number(ePatientSelect.value);
+    const place = Number(eLocationSelect.value);
     const severity = Number(eSeveritySelect.value);
 
-    if (!patientName) return;
+    if (!patientId) {
+      setBanner("Select a registered patient from the AVL Tree first.", "error");
+      return;
+    }
 
-    const entry = dispatch.logEmergency(patientName, locationId, severity);
-    const loc = graph.getLocationById(locationId);
-    routeSummaryBanner.innerHTML = `Logged Emergency in Min-Heap: <strong>${escapeHtml(entry.patientName)}</strong> (Severity ${entry.severity}) at <strong>${loc ? loc.name : locationId}</strong>.`;
-    emergencyForm.reset();
-    eLocationSelect.value = String(locationId);
-    refreshAllUI();
+    const res = dispatcher.addRequest({ patientId, severity, place });
+    setBanner(escapeHtml(res.message), res.success ? "info" : "error");
+    if (res.success) {
+      refreshAllUI();
+    }
   });
 
   btnDispatchNext.addEventListener("click", () => {
     lastManualQuery = null;
-    const outcome = dispatch.dispatchNext();
-    if (outcome.success) {
-      highlightedPath = outcome.combinedPath || [];
-      routeSummaryBanner.innerHTML = `<strong>DISPATCHED:</strong> ${escapeHtml(outcome.message)}`;
-    } else {
-      routeSummaryBanner.innerHTML = `<span style="color:#fca5a5;">${escapeHtml(outcome.message)}</span>`;
+    const outcome = dispatcher.dispatchNext();
+    if (!outcome.success) {
+      setBanner(escapeHtml(outcome.message), "error");
+      return;
     }
+
+    highlightedPath = outcome.combinedPath || [];
+    setBanner(`<strong>DISPATCHED:</strong> ${escapeHtml(outcome.message)}`, "success");
     refreshAllUI();
+
+    animateAmbulanceAlongPath(outcome.ambulance.id, outcome.combinedPath, () => {
+      renderMap();
+    });
+  });
+
+  btnExportTxt.addEventListener("click", () => {
+    const content = patientTree.exportPatientsTxt();
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "patients.txt";
+    a.click();
+    URL.revokeObjectURL(url);
+    setBanner("Exported AVL Tree records to <strong>patients.txt</strong>.");
+  });
+
+  fileImportTxt.addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      const res = patientTree.importPatientsTxt(evt.target.result);
+      highlightedPatientId = null;
+      setBanner(escapeHtml(res.message), "success");
+      refreshAllUI();
+      fileImportTxt.value = "";
+    };
+    reader.readAsText(file);
   });
 
   btnToggleDsa.addEventListener("click", () => {
-    dsaDrawer.classList.toggle("hidden");
+    const isHidden = dsaDrawer.classList.toggle("hidden");
+    btnToggleDsa.textContent = isHidden ? "Inspect DSA Internals" : "Hide DSA Internals";
     renderDsaInternals();
   });
 
   btnCloseDsa.addEventListener("click", () => {
     dsaDrawer.classList.add("hidden");
+    btnToggleDsa.textContent = "Inspect DSA Internals";
   });
 
-  // One-click Demo Scenario loader for presentations / evaluators
   btnDemo.addEventListener("click", () => {
-    // 1. Populate sample patients into AVL Tree
-    records.clearAll(false);
-    records.undoStack.clear();
-    records.addOrUpdatePatient({ id: 104, age: 45, name: "Tariq Mehmood", condition: "Chest Pain / ECG" });
-    records.addOrUpdatePatient({ id: 102, age: 29, name: "Ayesha Khan", condition: "Fractured Radius" });
-    records.addOrUpdatePatient({ id: 108, age: 62, name: "Dr. Zafar Iqbal", condition: "Hypertension Follow-up" });
-    records.addOrUpdatePatient({ id: 101, age: 19, name: "Bilal Ahmed", condition: "Acute Asthma" });
-    records.addOrUpdatePatient({ id: 106, age: 34, name: "Sanaullah", condition: "Migraine" });
+    if (!patientTree.isEmpty()) {
+      const confirmed = window.confirm(
+        "Loading the demo scenario will replace current patients, requests, and roadblocks. Continue?"
+      );
+      if (!confirmed) return;
+    }
 
-    // 2. Reset map & block one road to showcase rerouting
-    graph.resetAllRoadblocks();
-    graph.setRoadBlocked(1, 4, true); // Block F-8 Markaz <-> PIMS direct road
-    dispatch.resetAmbulances();
+    patientTree.clearAll();
+    cityMap.resetAllRoadblocks();
+    dispatcher.resetAll();
 
-    // 3. Log sample emergencies of varying severities
-    dispatch.logEmergency("Hamza Ali", 0, 3);      // Severity 3 at E-9 (Air University)
-    dispatch.logEmergency("Zainab Bibi", 6, 1);    // Severity 1 (Critical) at G-10 Markaz
-    dispatch.logEmergency("Usman Ghani", 3, 2);    // Severity 2 at Blue Area
+    // Populate patients matching C++ schema
+    patientTree.insert({ id: 104, name: "Tariq Mehmood", age: 45, history: "Chest pain" });
+    patientTree.insert({ id: 102, name: "Ayesha Khan", age: 29, history: "Fractured radius" });
+    patientTree.insert({ id: 108, name: "Zafar Iqbal", age: 62, history: "Hypertension" });
+    patientTree.insert({ id: 101, name: "Bilal Ahmed", age: 19, history: "Acute asthma" });
+    patientTree.insert({ id: 106, name: "Sanaullah", age: 34, history: "Migraine" });
 
-    lastManualQuery = { fromId: 0, toId: 4 };
-    const reroute = graph.findShortestPath(0, 4);
+    // Block G-8 (7) <-> PIMS Hospital (20) direct 1 km road to force reroute via F-8 (2)
+    cityMap.setBlocked(7, 20, true);
+
+    // Log requests of varying severities (1 = Critical, 5 = Least)
+    dispatcher.addRequest({ patientId: 104, severity: 3, place: 8 });  // Tariq @ G-9 (Sev 3)
+    dispatcher.addRequest({ patientId: 101, severity: 1, place: 10 }); // Bilal @ G-11 (Sev 1 Critical)
+    dispatcher.addRequest({ patientId: 102, severity: 2, place: 18 }); // Ayesha @ Blue Area (Sev 2)
+
+    lastManualQuery = { fromId: 7, toId: 20 };
+    const reroute = cityMap.findRoute(7, 20);
     highlightedPath = reroute.found ? reroute.path : [];
 
     dsaDrawer.classList.remove("hidden");
-    routeSummaryBanner.innerHTML = `<strong>Demo Loaded:</strong> 5 patients inserted into AVL Tree, 3 emergencies queued in Min-Heap, and F-8 ↔ PIMS road blocked (rerouted via <strong>${reroute.pathNames.join(" → ")}</strong>).`;
+    btnToggleDsa.textContent = "Hide DSA Internals";
+    setBanner(
+      `<strong>Demo Loaded:</strong> 5 patients in AVL Tree, 3 requests in Min-Heap, and G-8 ↔ PIMS road blocked (rerouted via <strong>${reroute.pathNames.join(" → ")}</strong>).`,
+      "success"
+    );
     refreshAllUI();
   });
 
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
-  // Initial Boot Render
+  setPatientMode("add");
   populateLocationDropdowns();
   refreshAllUI();
 });

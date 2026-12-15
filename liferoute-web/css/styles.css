@@ -29,11 +29,12 @@ body {
   flex-direction: column;
 }
 
-/* Top Bar */
 .topbar {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
   padding: 0.85rem 1.5rem;
   background-color: var(--bg-panel);
   border-bottom: 1px solid var(--border);
@@ -54,7 +55,7 @@ body {
 }
 
 .brand h1 {
-  font-size: 1.25rem;
+  font-size: 1.2rem;
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -70,19 +71,26 @@ body {
 }
 
 .subtitle {
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   color: var(--text-muted);
 }
 
 .topbar-actions {
   display: flex;
-  gap: 0.6rem;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
-/* Main 3-Column Grid */
+.file-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Responsive 3-column layout giving wide room for the 22-node SVG graph */
 .dashboard-grid {
   display: grid;
-  grid-template-columns: 330px 1fr 340px;
+  grid-template-columns: 310px minmax(560px, 1fr) 320px;
   gap: 1rem;
   padding: 1rem;
   flex: 1;
@@ -95,7 +103,7 @@ body {
   padding: 1rem;
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
+  gap: 0.75rem;
 }
 
 .panel-header {
@@ -107,18 +115,45 @@ body {
 }
 
 .panel-header h2 {
-  font-size: 1rem;
+  font-size: 0.98rem;
   font-weight: 600;
 }
 
 .ds-tag {
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   font-family: monospace;
   background: var(--bg-card);
   color: #38bdf8;
   padding: 0.2rem 0.45rem;
   border-radius: 4px;
   border: 1px solid var(--border);
+}
+
+/* Mode Tabs */
+.tab-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem;
+  background: var(--bg-main);
+  padding: 0.25rem;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+}
+
+.tab-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  padding: 0.38rem 0.5rem;
+  border-radius: 5px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tab-btn.active {
+  background: var(--bg-card);
+  color: var(--text-main);
 }
 
 /* Forms & Inputs */
@@ -138,12 +173,12 @@ body {
 
 input, select {
   width: 100%;
-  padding: 0.45rem 0.6rem;
+  padding: 0.42rem 0.6rem;
   background: var(--bg-main);
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--text-main);
-  font-size: 0.85rem;
+  font-size: 0.82rem;
 }
 
 input:focus, select:focus {
@@ -153,45 +188,49 @@ input:focus, select:focus {
 
 .btn-group, .search-bar, .route-controls {
   display: flex;
-  gap: 0.5rem;
+  gap: 0.45rem;
   align-items: center;
 }
 
 .btn {
-  padding: 0.45rem 0.75rem;
+  padding: 0.42rem 0.72rem;
   border: none;
   border-radius: 6px;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
-  transition: opacity 0.15s;
+  transition: opacity 0.15s, transform 0.1s;
   white-space: nowrap;
 }
 
 .btn:hover { opacity: 0.9; }
+.btn:active { transform: scale(0.98); }
+.btn-xs { padding: 0.18rem 0.45rem; font-size: 0.7rem; }
+
 .btn-primary { background: var(--primary); color: white; }
 .btn-secondary { background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border); }
 .btn-success { background: var(--success); color: #064e3b; }
 .btn-warning { background: var(--warning); color: #451a03; }
 .btn-danger { background: var(--danger); color: white; }
 
-/* Tables & Lists */
+/* Patient Table */
 .list-container {
   flex: 1;
   overflow-y: auto;
-  max-height: 360px;
+  max-height: 340px;
 }
 
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
 }
 
 .data-table th, .data-table td {
   text-align: left;
-  padding: 0.45rem;
+  padding: 0.45rem 0.35rem;
   border-bottom: 1px solid var(--border);
+  vertical-align: top;
 }
 
 .data-table th {
@@ -199,14 +238,45 @@ input:focus, select:focus {
   font-weight: 600;
 }
 
+.row-highlight {
+  background-color: rgba(59, 130, 246, 0.22);
+}
+
+.empty-cell {
+  color: var(--text-muted);
+  text-align: center;
+  padding: 1rem;
+}
+
+.text-muted { color: var(--text-muted); }
+.text-danger { color: #fca5a5; }
+.text-success { color: var(--success); }
+.text-warning { color: var(--warning); }
+.text-hospital { color: #22d3ee; }
+.text-xs { font-size: 0.72rem; }
+.text-right { text-align: right; }
+
 /* Map Panel */
 .route-banner {
   background: rgba(59, 130, 246, 0.12);
   border: 1px solid rgba(59, 130, 246, 0.35);
   color: #93c5fd;
-  padding: 0.5rem 0.75rem;
+  padding: 0.55rem 0.75rem;
   border-radius: 6px;
-  font-size: 0.83rem;
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.route-banner.banner-error {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+.route-banner.banner-success {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
 }
 
 .svg-wrapper {
@@ -223,10 +293,9 @@ input:focus, select:focus {
 svg#city-map-svg {
   width: 100%;
   height: 100%;
-  min-height: 380px;
+  min-height: 410px;
 }
 
-/* SVG Graph Element Classes (Used by app.js) */
 .road-edge {
   stroke: #334155;
   stroke-width: 3;
@@ -234,36 +303,65 @@ svg#city-map-svg {
   transition: stroke 0.2s;
 }
 
-.road-edge:hover { stroke: #64748b; }
+.road-edge:hover { stroke: #94a3b8; stroke-width: 4.5; }
 .road-edge.active-route { stroke: var(--success); stroke-width: 5; }
 .road-edge.blocked { stroke: var(--danger); stroke-dasharray: 6, 4; stroke-width: 3.5; }
 
 .road-label {
-  fill: #94a3b8;
-  font-size: 10px;
+  fill: #64748b;
+  font-size: 9.5px;
   pointer-events: none;
+}
+
+.road-label.blocked-text {
+  fill: var(--danger);
+  font-weight: 700;
+}
+
+.node-group { cursor: pointer; }
+.node-group:hover .node-circle {
+  stroke: #f8fafc;
+  stroke-width: 3;
 }
 
 .node-circle {
   stroke: #0f172a;
   stroke-width: 2;
-  cursor: pointer;
+  transition: stroke 0.15s;
 }
 
 .node-circle.sector { fill: var(--primary); }
 .node-circle.hospital { fill: var(--hospital); }
+.node-circle.endpoint-from { stroke: #f59e0b; stroke-width: 3.5; }
+.node-circle.endpoint-to { stroke: #10b981; stroke-width: 3.5; }
+
 .node-label {
-  fill: #f8fafc;
-  font-size: 11px;
+  fill: #e2e8f0;
+  font-size: 10.5px;
   font-weight: 600;
+  pointer-events: none;
+}
+
+.amb-badge {
+  stroke: #0b1120;
+  stroke-width: 1.2;
+}
+
+.amb-badge.avail { fill: var(--success); }
+.amb-badge.busy { fill: var(--warning); }
+
+.amb-text {
+  font-size: 8.5px;
+  font-weight: 700;
+  fill: #061018;
   pointer-events: none;
 }
 
 .map-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem;
-  font-size: 0.78rem;
+  gap: 0.9rem;
+  font-size: 0.76rem;
   color: var(--text-muted);
 }
 
@@ -280,9 +378,9 @@ svg#city-map-svg {
 .line.active { background: var(--success); }
 .line.blocked { border-top: 3px dashed var(--danger); }
 
-/* Dispatch Sub-sections */
+/* Dispatch Panel */
 .sub-section h3 {
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   color: var(--text-muted);
   margin-bottom: 0.4rem;
 }
@@ -291,7 +389,7 @@ svg#city-map-svg {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-  max-height: 120px;
+  max-height: 115px;
   overflow-y: auto;
 }
 
@@ -299,34 +397,56 @@ svg#city-map-svg {
   background: var(--bg-card);
   padding: 0.4rem 0.6rem;
   border-radius: 6px;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   display: flex;
   justify-content: space-between;
+  align-items: center;
   border-left: 3px solid var(--primary);
+}
+
+.pill-item.empty-pill {
+  color: var(--text-muted);
+  border-left-color: var(--border);
 }
 
 .pill-item.sev-1 { border-left-color: var(--danger); }
 .pill-item.sev-2 { border-left-color: var(--warning); }
+.pill-item.sev-3 { border-left-color: #3b82f6; }
+.pill-item.sev-4 { border-left-color: #06b6d4; }
+.pill-item.sev-5 { border-left-color: #64748b; }
 
 .resource-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 0.4rem;
-  font-size: 0.78rem;
+  gap: 0.45rem;
+  font-size: 0.76rem;
 }
 
 .resource-card {
   background: var(--bg-card);
-  padding: 0.45rem;
+  padding: 0.5rem;
   border-radius: 6px;
   border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
 }
 
-/* Bottom DSA Inspector Drawer */
+.resource-card.hospital-card {
+  border-color: #0e7490;
+}
+
+.card-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* Bottom 4-Column DSA Drawer */
 .dsa-drawer {
   background: var(--bg-panel);
   border-top: 2px solid var(--primary);
-  padding: 1rem 1.5rem;
+  padding: 0.9rem 1.5rem;
 }
 
 .dsa-drawer.hidden { display: none; }
@@ -335,43 +455,44 @@ svg#city-map-svg {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.65rem;
 }
+
+.drawer-header h3 { font-size: 0.92rem; }
 
 .drawer-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 1rem;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.85rem;
 }
 
 .dsa-box {
   background: #060a14;
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 0.75rem;
+  padding: 0.65rem;
 }
 
 .dsa-box h4 {
-  font-size: 0.8rem;
+  font-size: 0.76rem;
   color: #38bdf8;
-  margin-bottom: 0.4rem;
+  margin-bottom: 0.35rem;
 }
 
 .dsa-box pre {
   font-family: monospace;
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   color: #cbd5e1;
-  max-height: 140px;
+  max-height: 135px;
   overflow: auto;
   white-space: pre-wrap;
 }
 
-/* Responsive Breakpoint */
-@media (max-width: 1100px) {
-  .dashboard-grid {
-    grid-template-columns: 1fr;
-  }
-  .drawer-grid {
-    grid-template-columns: 1fr;
-  }
+@media (max-width: 1200px) {
+  .dashboard-grid { grid-template-columns: 1fr; }
+  .drawer-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (max-width: 700px) {
+  .drawer-grid { grid-template-columns: 1fr; }
 }
