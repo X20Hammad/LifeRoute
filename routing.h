@@ -216,6 +216,51 @@ public:
         cout << "Distance: " << r.distance << " km, about " << (r.distance * 3 + 1) / 2 << " min" << endl;
     }
 
-    void blockRoad(int from, int to);
-    void unblockRoad(int from, int to);
+    // sets the blocked flag on the road in both directions
+    // returns false if the two places are not connected
+    bool setBlocked(int from, int to, bool value) {
+        if (from < 0 || from >= this->total || to < 0 || to >= this->total) return false;
+
+        bool found = false;
+        for (Road* r = this->roads[from]; r != NULL; r = r->next) {
+            if (r->to == to) {
+                r->blocked = value;
+                found = true;
+            }
+        }
+        for (Road* r = this->roads[to]; r != NULL; r = r->next) {
+            if (r->to == from) r->blocked = value;
+        }
+        return found;
+    }
+
+    bool blockRoad(int from, int to) {
+        if (!setBlocked(from, to, true)) {
+            cout << "No road between these places" << endl;
+            return false;
+        }
+        return true;
+    }
+
+    bool unblockRoad(int from, int to) {
+        if (!setBlocked(from, to, false)) {
+            cout << "No road between these places" << endl;
+            return false;
+        }
+        return true;
+    }
+
+    void showBlockedRoads() {
+        bool any = false;
+        for (int i = 0; i < this->total; i++) {
+            for (Road* r = this->roads[i]; r != NULL; r = r->next) {
+                // each two-way road is printed once
+                if (r->blocked && i < r->to) {
+                    cout << this->names[i] << " <-> " << this->names[r->to] << endl;
+                    any = true;
+                }
+            }
+        }
+        if (!any) cout << "No blocked roads" << endl;
+    }
 };
